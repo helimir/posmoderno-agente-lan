@@ -214,11 +214,11 @@ esta. Ademas hay un **ocultador de secretos** (`SecretRedactor`) que
 sustituye el token y el secreto de registro por `***` en cualquier linea, por
 si acaso.
 
-### 10.7 El espanol del codigo, sin tildes
+### 10.7 El español del codigo, sin tildes
 
-Los **comentarios de dominio del codigo fuente van en espanol y SIN TILDES**
+Los **comentarios de dominio del codigo fuente van en español y SIN TILDES**
 (`configuracion`, `peticion`, `impresion`, `ningun`). Es la misma convencion
-que usa el servidor (`pos-moderno-v2`): sus classes de impression escriben
+que usa el servidor (`pos-moderno-v2`): sus clases de impresion escriben
 `configuracion`, `rotacion` y `estado_invalido` sin tildes, y sus
 identificadores tampoco las llevan.
 
@@ -226,5 +226,45 @@ El motivo es practico: un fuente ASCII no tiene problema de codificacion en
 ningun editor, en ninguna maquina y en ningun `diff`. Los textos que lee una
 persona (el README, este AGENTS.md, los mensajes que el agente imprime en
 consola) **si** llevan tildes.
+
+### 10.8 El journal registra el INTENTO antes del papel (F3, 2026-12-02)
+
+**REGLA que fija esta clase: el journal se escribe ANTES de los bytes.**
+
+El orden completo es: `journal (Attempted)` -> **papel** -> `journal (Printed)`
+-> `servidor`. Y la linea del intento va con *flush a disco*: esta en el disco
+antes de que el escritor reciba un solo byte.
+
+Por que: si el journal se escribiera **despues** del papel, un proceso que
+muriese entre los dos dejaria el trabajo **sin rastro**. El lease venceria, el
+barrido lo devolveria a `queued`, el agente lo volveria a recibir, su
+`FindAsync` no encontraria nada y **imprimiria el mismo ticket otra vez**. Y un
+ticket duplicado es PEOR que un ticket pendiente: el papel ya salio y nadie
+puede saber que salio dos veces.
+
+Con el intento por delante, **cualquier** entrada previa de un `job_id`
+(`Attempted`, `Printed` o `Failed`) significa "esto ya se toco": no se
+reimprime, se cierra el trabajo y se dice.
+
+Y QUE SE INFORMA DE UN `Attempted` SIN `Printed`: **`failed`**. El agente no
+puede saber si el papel salio, y afirmar que si seria mentir: un ticket
+perdido en silencio es PEOR que un ticket fallido y visible. El `failed` deja
+el trabajo en el backoffice, a la vista, para que el operador decida (y lo
+que se reintenta es el ticket, con un trabajo NUEVO).
+
+### 10.9 `install` comprueba antes de llamar a `sc.exe`
+
+Antes de registrar el servicio se comprueba, y se dice lo que falte:
+
+1. **El ejecutable existe** en la ruta. Si no existe, no se registra el
+   servicio: un servicio que no arranca es peor que no registrarlo.
+2. **La sesion tiene permisos de administrador.** El agente **no se inventa**
+   ninguno ni pide que se le eleve nada: lo dice y el tecnico lo repite desde
+   una consola de administrador.
+
+Y el `DisplayName` **no** lleva las comillas escapadas: el analizador de
+`sc.exe` las quita. Las escapadas (`\"`) son solo del `binPath`, que las
+necesita cuando el camino tiene espacios.
+
 
 

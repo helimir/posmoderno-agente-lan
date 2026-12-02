@@ -107,9 +107,10 @@ El servicio arranca solo y sobrevive a los reinicios. Para depurar en consola:
 - **El log**: `C:\ProgramData\PosModerno\agente-lan\agente.log` (rotado).
 - **El estado**: `Get-Service PosModernoAgente`.
 - **El journal**: `C:\ProgramData\PosModerno\agente-lan\journal.jsonl` — el
-  registro de lo que **ya se imprimió**. Es lo que impide imprimir dos veces
-  el mismo ticket si el equipo se reinicia entre escribir el papel y avisar al
-  servidor.
+  registro de lo que **ya se tocó**. Por cada trabajo hay una línea del
+  **intento**, escrita *antes* del papel, y, si salió bien, otra de
+  **impreso**. Es lo que impide imprimir dos veces el mismo ticket si el
+  equipo se reinicia entre escribir el papel y avisar al servidor.
 
 Ni el log ni el journal llevan nunca el token ni el secreto de registro.
 

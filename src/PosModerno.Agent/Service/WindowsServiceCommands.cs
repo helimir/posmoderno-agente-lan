@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.Versioning;
+using System.Security.Principal;
 using System.ServiceProcess;
 
 namespace PosModerno.Agent.Service;
@@ -42,6 +43,16 @@ public sealed class WindowsServiceCommands
 
     /// <summary>
     /// Instala el servicio de Windows.
+    ///
+    /// REGLA que fija este metodo: *una comprobacion honesta ANTES de llamar
+    /// a `sc.exe`*.
+    ///
+    ///  1. El ejecutable tiene que existir en esa ruta. Si no existe, no se
+    ///     registra el servicio: se registra un servicio que no arranca es
+    ///     peor que no registrarlo.
+    ///  2. Registrar un servicio de Windows exige una sesion con permisos de
+    ///     administrador. Si no la hay, se dice: el agente **no se inventa**
+    ///     ninguno ni pide que se le eleve nada.
     /// </summary>
     public async Task<ServiceCommandResult> InstallAsync(string executablePath, CancellationToken cancellationToken)
     {
@@ -50,6 +61,24 @@ public sealed class WindowsServiceCommands
         if (!OperatingSystem.IsWindows())
         {
             return NotWindows("El servicio de Windows solo se puede instalar en Windows.");
+        }
+
+        if (!File.Exists(executablePath))
+        {
+            return new ServiceCommandResult(
+                false,
+                $"No se instalo el servicio: el ejecutable no esta en '{executablePath}'.",
+                1);
+        }
+
+        if (!IsAdministrator())
+        {
+            return new ServiceCommandResult(
+                false,
+                "No se instalo el servicio: registrar un servicio de Windows exige una sesion " +
+                "con permisos de administrador. Vuelva a ejecutar el comando desde una consola " +
+                "de administrador.",
+                1);
         }
 
         var created = await RunAsync(
@@ -218,6 +247,31 @@ public sealed class WindowsServiceCommands
 
     private static ServiceCommandResult NotWindows(string message) =>
         new(false, message, 1);
+
+    /// <summary>
+    /// ¿La sesion actual tiene permisos de administrador?
+    /// </summary>
+    /// <remarks>
+    /// Se pregunta, no se supone: el agente no inventa permisos ni eleva
+    /// nada. Si la respuesta es que no, se lo dice al que lo lanzo.
+    /// </remarks>
+    [SupportedOSPlatform("windows")]
+    private static bool IsAdministrator()
+    {
+        try
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            var principal = new WindowsPrincipal(identity);
+
+            return principal.IsInRole(WindowsBuiltInRole.Administrator);
+        }
+        catch (PlatformNotSupportedException)
+        {
+            // Sin soporte de cuentas de Windows: no se puede saber. Se dice
+            // que no, que es la respuesta honesta.
+            return false;
+        }
+    }
 
     /// <summary>
     /// El estado, en castellano.

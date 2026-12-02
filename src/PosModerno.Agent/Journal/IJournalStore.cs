@@ -19,8 +19,13 @@ public interface IJournalStore
     Task<JournalEntry?> FindAsync(int jobId, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Anade una entrada. Se escribe de forma duradera: el journal es lo
-    /// que tapa el crash entre el papel y el aviso al servidor.
+    /// Anade una entrada. Se escribe de forma DURADABLE: la linea esta en el
+    /// disco (con flush a disco) cuando este metodo devuelve.
+    ///
+    /// Y LA DURABILIDAD NO ES UN DETALLE: la linea del INTENTO se escribe
+    /// ANTES de los bytes, y es lo unico que tapa el fallo de verdad. Si la
+    /// linea se perdiera al apagar el equipo, el trabajo volveria a la cola
+    /// sin rastro y el agente lo imprimiria por segunda vez.
     /// </summary>
     Task AppendAsync(JournalEntry entry, CancellationToken cancellationToken);
 }

@@ -5,19 +5,23 @@ using System.Text.Json.Serialization;
 namespace PosModerno.Agent.Journal;
 
 /// <summary>
-/// El journal en un fichero JSONL: una linea por trabajo.
+/// El journal en un fichero JSONL: una linea por hecho.
 ///
-/// REGLA que fija esta clase: *una linea por trabajo, y la linea se escribe
-/// antes de avisar al servidor*.
+/// REGLA que fija esta clase: *una linea por hecho, y el hecho del intento
+/// va ANTES del papel*.
 ///
 /// El formato es JSONL (un JSON por linea) porque el journal SOLO crece: se
 /// anade al final y nunca se reescribe. Un reinicio del agente lo relee
 /// entero.
 ///
-/// Y LA DURABILIDAD: la linea se escribe con `flush to disk` ANTES de que
-/// el agente avise al servidor. Si el orden fuera el contrario (avisar y
-/// luego escribir), un crash en medio dejaria el trabajo cerrado en el
-/// servidor y sin rastro local: el ticket se perderia.
+/// Y LAS LINEAS DE UN TRABAJO: dos. La del INTENTO (`Attempted`), escrita
+/// antes de los bytes, y la de EXITO (`Printed`), escrita despues. La
+/// ultima linea de un trabajo es la que manda.
+///
+/// Y LA DURABILIDAD: la linea se escribe con `flush a disco` ANTES de que
+/// este metodo devuelva. Es lo que tapa el crash entre el papel y el aviso
+/// al servidor: si el agente se muere despues de imprimir, el journal
+/// sigue diciendo que el trabajo se toco, y el ticket no se reimprime.
 /// </summary>
 public sealed class JsonlJournalStore : IJournalStore
 {
