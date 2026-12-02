@@ -12,7 +12,7 @@ namespace PosModerno.Agent.Printing;
 /// el agente lo aplica: si el `printer_key` no esta en el inventario, el
 /// trabajo se informa como fallido y NO se imprime en otra impresora.
 /// </summary>
-public sealed class PrinterWriterFactory
+public sealed class PrinterWriterFactory : IPrinterWriterResolver
 {
     private readonly Dictionary<string, IPrinterWriter> _writers;
 

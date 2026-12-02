@@ -71,7 +71,7 @@ public sealed record HeartbeatResponse(
     [property: JsonPropertyName("status")] string Status,
     [property: JsonPropertyName("pending_jobs")] int PendingJobs,
     [property: JsonPropertyName("poll_after_ms")] int PollAfterMs,
-    [property: JsonPropertyName("warnings")] IReadOnlyList<PrintWarning> Warnings);
+    [property: JsonPropertyName("warnings")] IReadOnlyList<PrintWarning>? Warnings);
 
 /// <summary>
 /// Un AVISO del servidor: un destino de la tienda que el inventario del
