@@ -1,0 +1,70 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  quality:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # El servicio es de WINDOWS: probarlo solo en Linux no prueba el
+        # servicio. Y el nucleo (el contrato, el transporte, el journal) es
+        # portable, y por eso se prueba tambien en Linux.
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore
+        run: dotnet restore
+
+      - name: Build
+        run: dotnet build --no-restore --configuration Release
+
+      - name: Test
+        run: dotnet test --no-build --configuration Release --logger "trx;LogFileName=tests.trx" --results-directory ./test-results
+
+      - name: Sube los resultados
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-${{ matrix.os }}
+          path: ./test-results
+
+  package:
+    name: publish (win-x64, self-contained)
+    runs-on: windows-latest
+    needs: quality
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Publica el paquete para el cliente
+        run: >
+          dotnet publish src/PosModerno.Agent/PosModerno.Agent.csproj
+          --configuration Release
+          --runtime win-x64
+          --self-contained true
+          -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          --output ./publish
+
+      - name: Copia la configuración de ejemplo
+        run: Copy-Item src/PosModerno.Agent/appsettings.example.json ./publish/appsettings.example.json
+
+      - name: Sube el paquete
+        uses: actions/upload-artifact@v4
+        with:
+          name: posmoderno-agente-lan-win-x64
+          path: ./publish
