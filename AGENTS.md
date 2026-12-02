@@ -31,7 +31,8 @@ sus tests: `tests/Feature/Print/Agent*.php`, `PrintAgentControllerTest.php` y
 difiere de ahí, el que está mal es este repositorio.
 
 **Cinco endpoints**, todos en `/api`, y **TLS obligatorio** para todos
-(`PrintAgentRequireTls`):
+(`PrintAgentRequireTls`). El agente lo respeta con una sola excepción: el
+`http://` hacia el **loopback**, y solo en desarrollo (§10.11).
 
 | Método y ruta | Autenticación | Qué envía | Qué recibe |
 |---|---|---|---|
@@ -69,6 +70,13 @@ un rechazo, y no es una negociación: se informa del fallo.
 7. **La validación de certificados no se desactiva.** Ni en pruebas, ni "para
    depurar", ni "porque el certificado es del servidor del cliente". Un
    certificado inválido es un fallo de configuración, y se dice.
+8. **El `http://` solo se admite hacia el loopback, y solo en desarrollo.**
+   El token viaja en la cabecera `Authorization` y el ticket lleva datos
+   fiscales: sin TLS, el tráfico de la LAN vale tanto como la credencial de la
+   caja. La excepción es el **loopback** (`localhost`, `127.0.0.1`, `::1`),
+   donde el tráfico no sale de la máquina. **La validación de certificados no
+   se toca**: en `http://` no hay certificado, y en `https://` sigue mandando la
+   validación normal (§10.11).
 
 ## 4. Los dos escritores
 
@@ -269,8 +277,8 @@ Y EL `DisplayName` **no** lleva las comillas escapadas: el analizador de
 
 **El analizador de `sc.exe` no esta documentado**, y con un camino CON
 ESPACIOS la forma equivocada no da error: `sc.exe` responde con su texto de
-uso y no registra nada. Eso lo vio la CI de Windows (que corre con permisos
-de administrador) y no lo veia nadie en local.
+uso y no registra nada. Eso lo vio la CI de Windows (que corre con permisos de
+administrador) y no lo veia nadie en local.
 
 Por eso el agente:
 
@@ -281,6 +289,80 @@ Por eso el agente:
    ser el ejecutable que se pidio. Un camino con espacios registrado SIN
    comillas es un servicio que no arranca, y es mejor enterarse en el
    `install` que en la caja.
+
+### 10.11 El loopback en claro: la excepcion, y las TRES ramas (2026-12-02)
+
+**EL HECHO**: el agente se negaba a arrancar con un `http://` en
+`Server.BaseUrl`, y el servidor, en su entorno `local`, **NO exige TLS**
+(`PrintAgentRequireTls` exonera `local` y `testing`). O sea: el agente no
+podia hablar con el servidor de desarrollo ni con el de las pruebas, y sin eso
+no habia forma de probar el canal de extremo a extremo.
+
+**LA REGLA, Y SON TRES RAMAS Y NINGUNA MAS** (la fija
+`Configuration/ServerEndpointPolicy.cs` y la comprueba
+`AgentConfigurationValidator`):
+
+| La URL | Qué pasa | El mensaje |
+|---|---|---|
+| `https://…` | **Siempre.** Es la regla. | — |
+| `http://` hacia el **loopback** (`localhost`, `127.0.0.1`, `::1`) | **Solo si la excepcion esta permitida.** | — (y el arranque avisa) |
+| `http://` hacia **cualquier otro host** | **Nunca.** | `Server.BaseUrl tiene que ser HTTPS: '<url>'. La validacion de certificados no se desactiva nunca.` |
+
+**Y COMO SE DISTINGUE EL DESARROLLO DE LA PRODUCCION: POR EL ENTORNO DEL
+PROCESO.** La opcion es `Server.AllowInsecureLoopback`, y es **triestado**:
+
+- **sin declarar** (`null`): lo decide el **entorno** del proceso
+  (`DOTNET_ENVIRONMENT`). `Development` lo permite; cualquier otro —el
+  `Production` por defecto, y el del servicio de Windows instalado— **no lo
+  permite**. Es la misma idea que el servidor: `PrintAgentRequireTls` exonera
+  `local` y `testing` **por entorno**, no por configuracion.
+- **`false`**: apaga la excepcion, tambien en desarrollo.
+- **`true`**: la enciende, tambien en produccion (una decision explicita del
+  operador).
+
+**POR QUE EL ENTORNO Y NO EL VALOR POR DEFECTO DE LA CONFIGURACION**: porque
+el valor por defecto de un fichero es un valor que se puede olvidar. Una
+caja que se instala con el ejemplo de configuracion tiene que quedar con el
+TLS puesto **sin que nadie haya que declarar nada**. Con el entorno, el
+silencio significa "produccion", y el silencio es la opcion segura.
+
+**Y EL AGENTE LO DICE EN VOZ ALTA**: cuando arranca con el canal en claro, el
+log de arranque lleva un aviso (`Logging/StartupNotifier.cs`) que dice las tres
+cosas: que va **EN CLARO**, **por que** se permite (el loopback: el trafico no
+sale de la maquina) y **A QUIEN** va (el host). Un aviso sin destinatario no
+dice nada.
+
+**Y LO QUE NO SE TOCA**:
+
+- **La validacion de certificados.** No hay certificado en `http://`, y en
+  `https://` sigue mandando la validacion normal. El manejador HTTP sigue sin
+  `ServerCertificateCustomValidationCallback` (la prueba lo afirma).
+- **El ocultador de secretos.** El token y el secreto de registro no se
+  aflojan: lo que viaja en claro es el trafico de la caja, y solo dentro de la
+  propia maquina.
+
+### 10.12 La SIMETRIA: cuando no se puede resolver, se dice con un motivo
+
+**REGLA que fija esta seccion**: *el agente, cuando NO puede resolver el
+canal o la tienda, lo dice CON UN MOTIVO* — igual que el servidor, que cuando
+no puede resolver el entorno de emision dice "El perfil fiscal X no tiene
+ningun entorno de emision" en vez de callarse.
+
+Y NO SE INVENTA: el codigo ya lo dice, y el trabajo es que lo diga **con el
+nombre de lo que no se pudo resolver**:
+
+- **El canal** (`Agent/PrintAgentRunner.cs`): un fallo de red tiene su propio
+  `catch`, y dice "El agente no pudo hablar con el servidor **{host}**:
+  **{motivo}**". Antes decia "Fallo inesperado en el bucle del agente", que no
+  dice ni con quien ni por que — y el fallo de red es el mas esperado de
+  todos.
+- **La tienda** (`Registration/AgentRegistrationService.cs`): un **rechazo** del
+  servidor al registrarse (un 4xx, que `AgentApiException.IsTransient` ya
+  separaba de lo pasajero) se convierte en un `AgentRegistrationException` que
+  dice "El servidor no registro al agente de la tienda **{store}**: **{motivo}**.
+  No se reintenta: es una decision del servidor o un problema de
+  configuracion". Sin eso, el agente se quedaba pidiendo un token que no iba
+  a llegar, y el motivo se perdia en un "Se reintenta" que no era verdad.
 
 
 

@@ -91,7 +91,27 @@ public sealed class AgentRegistrationService : IAgentRegistrationService
             request.InstanceId,
             request.StoreId);
 
-        var response = await _api.RegisterAsync(request, secret, cancellationToken).ConfigureAwait(false);
+        RegisterResponse response;
+
+        try
+        {
+            response = await _api.RegisterAsync(request, secret, cancellationToken).ConfigureAwait(false);
+        }
+        catch (AgentApiException exception) when (!exception.IsTransient)
+        {
+            // EL RECHAZO: el servidor NO registro al agente, y el motivo es
+            // suyo (la tienda no existe, el secreto no coincide, el canal
+            // esta apagado). Un rechazo NO es un fallo pasajero: reintentar
+            // es lo mismo que no hacer nada, y el agente se quedaria
+            // esperando un token que no va a llegar.
+            //
+            // Y SE DICE CON EL MOTIVO Y CON LA TIENDA: la tienda es lo que no
+            // se pudo resolver, y quien lo lea tiene que saber cual.
+            throw new AgentRegistrationException(
+                $"El servidor no registro al agente de la tienda {request.StoreId}: {exception.Message}. " +
+                "No se reintenta: es una decision del servidor o un problema de configuracion.",
+                exception);
+        }
 
         if (string.IsNullOrWhiteSpace(response.Token))
         {

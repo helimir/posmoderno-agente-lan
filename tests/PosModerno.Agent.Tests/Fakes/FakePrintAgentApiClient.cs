@@ -48,6 +48,9 @@ public sealed class FakePrintAgentApiClient : IPrintAgentApiClient
             "el-token",
             20000);
 
+    /// <summary>Los RECHAZOS del registro, uno por llamada.</summary>
+    public Queue<Exception> RegistrationFailures { get; } = new();
+
     public void ScriptHeartbeat(object responseOrException) => _heartbeatScript.Enqueue(responseOrException);
 
     public void ScriptJobs(object responseOrException) => _jobsScript.Enqueue(responseOrException);
@@ -59,6 +62,12 @@ public sealed class FakePrintAgentApiClient : IPrintAgentApiClient
     {
         RegisterCount++;
         LastRegisterRequest = request;
+
+        if (RegistrationFailures.Count > 0)
+        {
+            return Task.FromException<RegisterResponse>(RegistrationFailures.Dequeue());
+        }
+
         return Task.FromResult(Registration);
     }
 

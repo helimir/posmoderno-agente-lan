@@ -22,6 +22,10 @@ namespace PosModerno.Agent;
 ///
 /// Y LA VALIDACION DE CERTIFICADOS NO SE DESACTIVA: en ningun modo, ni en
 /// pruebas, ni "para depurar".
+///
+/// Y EL `http://` SOLO SE ADMITE HACIA EL LOOPBACK, Y SOLO EN DESARROLLO: la
+/// excepcion del canal, con sus tres ramas, esta en
+/// `Configuration/ServerEndpointPolicy.cs`.
 /// </summary>
 public static class Program
 {
@@ -95,9 +99,14 @@ public static class Program
 
         var options = builder.Configuration.Get<AgentOptions>() ?? new AgentOptions();
 
+        // EL ENTORNO DEL PROCESO: es lo que decide, por defecto, si el
+        // `http://` hacia el loopback se admite (en `Development`, si; en
+        // cualquier otro, no). Lo dice el despliegue, no el codigo.
+        var environmentName = builder.Environment.EnvironmentName;
+
         try
         {
-            AgentConfigurationValidator.ValidateOrThrow(options);
+            AgentConfigurationValidator.ValidateOrThrow(options, environmentName);
         }
         catch (AgentConfigurationException exception)
         {
@@ -129,7 +138,7 @@ public static class Program
         // ellas.
         builder.Logging.AddFilter("System.Net.Http.HttpClient", LogLevel.Warning);
 
-        builder.Services.AddPrintAgent(builder.Configuration, redactor);
+        builder.Services.AddPrintAgent(builder.Configuration, redactor, environmentName);
 
         // `AddWindowsService` no hace nada fuera de Windows, y dentro solo
         // si el proceso lo arranco el administrador de servicios. Tiene que
@@ -138,6 +147,11 @@ public static class Program
         builder.Services.AddWindowsService();
 
         using var host = builder.Build();
+
+        // EL AVISO DE ARRANQUE: si el canal va en claro (la excepcion del
+        // loopback), se dice en el log, con el host. Ahora que hay log, y no
+        // antes: un aviso que no llega al log no es un aviso.
+        host.Services.GetRequiredService<StartupNotifier>().Report(options, environmentName);
 
         if (command == AgentCommand.Rotate)
         {
