@@ -31,9 +31,23 @@ public sealed class DpapiTokenStore : ITokenStore
     /// </summary>
     /// <param name="path">El fichero cifrado.</param>
     /// <param name="scope">El ambito de DPAPI.</param>
+    /// <exception cref="PlatformNotSupportedException">
+    /// El sistema no es Windows: sin DPAPI el token no se puede proteger.
+    /// </exception>
     public DpapiTokenStore(string path, TokenProtectionScope scope)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
+
+        // Sin DPAPI NO HAY ALMACEN: se falla aqui, en el arranque, y no a
+        // mitad de una venta. Un almacen que "funciona" en Linux
+        // escribiendo el token en claro seria un fallo de seguridad
+        // disfrazado de portabilidad.
+        if (!OperatingSystem.IsWindows())
+        {
+            throw new PlatformNotSupportedException(
+                "El token en reposo se protege con DPAPI, que solo existe en Windows. " +
+                "Este agente es un servicio de Windows: en otro sistema no se guarda el token.");
+        }
 
         _path = path;
         _scope = scope;
