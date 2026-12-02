@@ -36,6 +36,37 @@ fichero, con su propio runtime).
 }
 ```
 
+La configuración completa, con sus valores por defecto:
+
+| Clave | Qué es | Por defecto |
+|---|---|---|
+| `Server.BaseUrl` | La URL del servidor. **Siempre HTTPS**: el token viaja en la cabecera `Authorization` y el ticket lleva datos fiscales. | (obligatoria) |
+| `Server.StoreId` | La tienda del agente. | (obligatoria) |
+| `Agent.Name` | La etiqueta del agente. **No es una clave**: dos cajas con el mismo nombre no se pisan. | (obligatoria) |
+| `Agent.InstanceId` | La identidad de la **instalación**. Un re-registro de la misma `instance_id` es el terminal reinstalado y mata el token anterior. | (obligatoria) |
+| `Agent.PollingSeconds` | Espera del long-poll **antes** de que el servidor diga cuánto esperar. Después manda el servidor. | `25` |
+| `Agent.ClearRegistrationSecretAfterUse` | Si el agente borra el secreto de registro de la configuración después de usarlo. | `true` |
+| `Agent.RotateTokenAfterHours` | Cada cuántas horas se rota el token. `0` = nunca (la rotación la decide el operador). | `0` |
+| `RegistrationSecret` | El secreto de registro. **De un solo uso**: el agente lo consume y lo borra. | `""` |
+| `Printers[]` | Los destinos de impresión (ver abajo). | (obligatorio al menos uno) |
+| `DataDirectory` | Donde viven el journal, el token cifrado y el log. | `C:\ProgramData\PosModerno\agente-lan` |
+| `TokenStore.Scope` | `LocalMachine` (servicio) o `CurrentUser`. | `LocalMachine` |
+| `TokenStore.Path` | El fichero del token cifrado. | `{DataDirectory}/token.dat` |
+| `Logging.Directory` | Donde vive el log. | `{DataDirectory}` |
+| `Logging.MaxFileSizeBytes` | Tamaño máximo del log antes de rotarlo. | `10485760` |
+| `Logging.MinimumLevel` | `Trace`, `Debug`, `Information`, `Warning`, `Error` o `Critical`. | `Information` |
+
+Los dos transportes de impresión:
+
+```json
+{ "Key": "TERM-01", "Name": "Termica mostrador", "Transport": "tcp", "Host": "192.168.1.50", "Port": 9100 }
+{ "Key": "TERM-02", "Name": "Termica USB", "Transport": "com", "SerialPort": "COM3", "BaudRate": 9600 }
+```
+
+La **clave** (`Key`) es el `printer_key` que travels en cada trabajo: es el
+destino que el servidor elige. Si un trabajo pide una impresora que este
+agente no tiene, **no se imprime en otra**: se informa del fallo.
+
 3. **El secreto de registro** lo genera el administrador del servidor:
 
 ```bash
@@ -43,8 +74,9 @@ php artisan ops:print-agent-registration-secret 1
 ```
 
 Se entrega **al instalador, en mano**, y **rota en cada ejecución**: es de un
-solo uso. Póngalo en `RegistrationSecret` y **bórrelo de ahí** cuando el
-agente se haya registrado (el agente lo consume en el registro y no lo guarda).
+solo uso. Póngalo en `RegistrationSecret` y **bórrelo de ahí cuando el
+agente se haya registrado** (el agente lo consume en el registro, no lo
+guarda en ningún sitio y, si puede, lo borra él mismo de la configuración).
 
 4. Instale el servicio de Windows:
 
@@ -58,6 +90,18 @@ El servicio arranca solo y sobrevive a los reinicios. Para depurar en consola:
 .\PosModerno.Agent.exe --console
 ```
 
+## Los comandos
+
+| Comando | Qué hace |
+|---|---|
+| `PosModerno.Agent.exe` ó `--console` | Trabaja: en consola, o como servicio si lo arrancó Windows. |
+| `PosModerno.Agent.exe install` | Instala el servicio de Windows (arranque automático y reinicio ante fallo). |
+| `PosModerno.Agent.exe uninstall` | Quita el servicio de Windows. |
+| `PosModerno.Agent.exe start` / `stop` | Arranca o para el servicio. |
+| `PosModerno.Agent.exe status` | Pregunta por el estado del servicio. |
+| `PosModerno.Agent.exe rotate` | Rota el token del agente y guarda el nuevo. |
+| `PosModerno.Agent.exe --help` | Muestra el uso. |
+
 ## Qué se puede ver
 
 - **El log**: `C:\ProgramData\PosModerno\agente-lan\agente.log` (rotado).
@@ -67,6 +111,8 @@ El servicio arranca solo y sobrevive a los reinicios. Para depurar en consola:
   el mismo ticket si el equipo se reinicia entre escribir el papel y avisar al
   servidor.
 
+Ni el log ni el journal llevan nunca el token ni el secreto de registro.
+
 ## Problemas frecuentes
 
 | Síntoma | Qué significa |
@@ -75,6 +121,7 @@ El servicio arranca solo y sobrevive a los reinicios. Para depurar en consola:
 | El servicio no imprime nada | Compruebe que el interruptor `PRINT_LAN_AGENT_ENABLED` está **encendido** en el servidor, y que la tienda del agente es la del destino de impresión. |
 | La impresora no responde | Pruebe el destino: `Test-NetConnection <host> -Port <puerto>`. El agente **no** reescribe ni reintenta con otros bytes: informa del fallo. |
 | «error de TLS» | El certificado del servidor no es válido **para ese nombre**. Se **no** desactiva la validación: se corrige el certificado. |
+| «no hay secreto de registro» | El agente no tiene token guardado y `RegistrationSecret` está vacío. Pida un secreto al administrador del servidor. |
 
 ## Desarrollo
 
@@ -82,6 +129,11 @@ El servicio arranca solo y sobrevive a los reinicios. Para depurar en consola:
 dotnet build
 dotnet test
 ```
+
+El núcleo (el contrato, el transporte, el journal) es **portable** y se
+prueba en Linux; el servicio de Windows es una capa encima que se registra
+con `Microsoft.Extensions.Hosting.WindowsServices` (que no hace nada fuera de
+Windows). El binario es **uno**: instalado como servicio, o en consola.
 
 Las reglas del repositorio (el contrato con el servidor, las trampas del
 dominio y cómo se trabaja) están en **[AGENTS.md](AGENTS.md)**.

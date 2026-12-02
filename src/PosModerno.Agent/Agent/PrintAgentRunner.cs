@@ -61,38 +61,20 @@ public sealed class PrintAgentRunner
     /// </summary>
     public async Task<AgentRunOutcome> RunAsync(CancellationToken cancellationToken)
     {
-        AgentCredentials credentials;
-
-        try
-        {
-            credentials = await _registration.EnsureRegisteredAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (AgentRevokedException exception)
-        {
-            _logger.LogError(
-                exception,
-                "El token del agente esta revocado: el agente para y no se auto-registra. {Message}",
-                exception.Message);
-
-            return AgentRunOutcome.Revoked;
-        }
-        catch (Exception exception)
-        {
-            _logger.LogError(
-                exception,
-                "El agente no pudo conseguir su credencial: {Message}. No se registra solo.",
-                exception.Message);
-
-            return AgentRunOutcome.Failed;
-        }
-
         var backoff = new Backoff();
         var heartbeat = BuildHeartbeatRequest();
+
+        // La credencial se pide al principio, pero un fallo de RED al
+        // registrar no es motivo para rendirse: el servidor puede estar
+        // caido un instante.
+        AgentCredentials? credentials = null;
 
         while (!cancellationToken.IsCancellationRequested)
         {
             try
             {
+                credentials ??= await _registration.EnsureRegisteredAsync(cancellationToken).ConfigureAwait(false);
+
                 var latido = await _api.HeartbeatAsync(credentials, heartbeat, cancellationToken).ConfigureAwait(false);
 
                 ReportHeartbeat(latido);
@@ -123,6 +105,18 @@ public sealed class PrintAgentRunner
             {
                 return AgentRunOutcome.Cancelled;
             }
+            catch (AgentRegistrationException exception)
+            {
+                // NO HAY CREDENCIAL Y NO SE PUEDE CONSEGUIR: es un problema de
+                // configuracion (no hay secreto de registro), y un problema
+                // de configuracion no se reintenta.
+                _logger.LogError(
+                    exception,
+                    "El agente no pudo conseguir su credencial: {Message}. No se registra solo.",
+                    exception.Message);
+
+                return AgentRunOutcome.Failed;
+            }
             catch (AgentApiException exception)
             {
                 // Un 5xx o un 403: el servidor no pudo servir la peticion. Se
@@ -137,6 +131,8 @@ public sealed class PrintAgentRunner
             }
             catch (Exception exception)
             {
+                // Un fallo de RED (el servidor caido, el cable): se reintenta
+                // con espera creciente. Rendirse aqui dejaria la caja muda.
                 _logger.LogError(exception, "Fallo inesperado en el bucle del agente: {Message}", exception.Message);
 
                 await _delay.DelayAsync(backoff.Next(), cancellationToken).ConfigureAwait(false);

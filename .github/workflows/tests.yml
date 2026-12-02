@@ -32,6 +32,10 @@ jobs:
       - name: Test
         run: dotnet test --no-build --configuration Release --logger "trx;LogFileName=tests.trx" --results-directory ./test-results
 
+      - name: El ejemplo de configuracion existe
+        shell: bash
+        run: test -f src/PosModerno.Agent/appsettings.example.json
+
       - name: Sube los resultados
         if: always()
         uses: actions/upload-artifact@v4
@@ -62,6 +66,11 @@ jobs:
 
       - name: Copia la configuración de ejemplo
         run: Copy-Item src/PosModerno.Agent/appsettings.example.json ./publish/appsettings.example.json
+
+      - name: El paquete trae la configuración de ejemplo
+        run: |
+          if (-not (Test-Path ./publish/appsettings.example.json)) { throw "Falta appsettings.example.json en el paquete." }
+          if (-not (Test-Path ./publish/PosModerno.Agent.exe)) { throw "Falta el ejecutable en el paquete." }
 
       - name: Sube el paquete
         uses: actions/upload-artifact@v4

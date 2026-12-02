@@ -144,7 +144,23 @@ public sealed class PrintAgentRunnerTests : IDisposable
         Assert.Equal(hash, reported.Request.PayloadSha256);
     }
 
-    private async Task RunUntilCancelledAsync(int heartbeats)
+    [Fact(DisplayName = "un fallo de red al registrar se reintenta: el agente no se rinde")]
+    public async Task A_network_failure_while_registering_is_retried()
+    {
+        var registration = new FakeRegistrationService(new AgentCredentials(7, "el-token", "caja-01"));
+        registration.Failures.Enqueue(new HttpRequestException("no hay red"));
+
+        _api.ScriptHeartbeat(new HeartbeatResponse("ok", 0, 20000, []));
+        _api.ScriptJobs(new JobsResponse([]));
+
+        await RunUntilCancelledAsync(heartbeats: 1, registration);
+
+        Assert.Equal(2, registration.Calls);
+        Assert.Single(_api.Heartbeats);
+        Assert.Single(_delay.Waits);
+    }
+
+    private async Task RunUntilCancelledAsync(int heartbeats, FakeRegistrationService? registration = null)
     {
         var calls = 0;
 
@@ -158,12 +174,12 @@ public sealed class PrintAgentRunnerTests : IDisposable
             }
         };
 
-        await CreateRunner().RunAsync(_cancellation.Token);
+        await CreateRunner(registration).RunAsync(_cancellation.Token);
     }
 
-    private PrintAgentRunner CreateRunner()
+    private PrintAgentRunner CreateRunner(FakeRegistrationService? registration = null)
     {
-        var registration = new FakeRegistrationService(new AgentCredentials(7, "el-token", "caja-01"));
+        registration ??= new FakeRegistrationService(new AgentCredentials(7, "el-token", "caja-01"));
 
         var processor = new JobProcessor(
             _journal,
