@@ -5,6 +5,30 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RootNamespace>PosModerno.Agent</RootNamespace>
+    <AssemblyName>PosModerno.Agent</AssemblyName>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!--
+      El servicio de Windows se registra con WindowsServices, que "no hace nada"
+      fuera de Windows: el binario sigue siendo portable y la CI lo compila y
+      lo prueba en Ubuntu y en Windows con el MISMO TFM (net10.0).
+    -->
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.0" />
+    <!-- El token en reposo: DPAPI (solo Windows en tiempo de ejecucion). -->
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
+    <!-- El escritor de puerto serie/COM. -->
+    <PackageReference Include="System.IO.Ports" Version="10.0.0" />
+    <!-- El control del servicio de Windows (arrancar, parar, estado). -->
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="appsettings.example.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 
 </Project>
