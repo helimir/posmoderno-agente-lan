@@ -25,6 +25,11 @@ public sealed class WindowsServiceCommandsTests
         Assert.Contains("start= auto", arguments, StringComparison.Ordinal);
         Assert.Contains(@"C:\Program Files\PosModerno\agente-lan\PosModerno.Agent.exe", arguments, StringComparison.Ordinal);
         Assert.Contains(WindowsServiceCommands.DisplayName, arguments, StringComparison.Ordinal);
+
+        // El camino del ejecutable conserva SUS comillas: `sc.exe` quita las
+        // comillas sueltas y las deja si van escapadas. Un camino con
+        // espacios sin comillas es un servicio que no arranca.
+        Assert.Contains("binPath= \\\"C:\\Program Files\\PosModerno\\agente-lan\\PosModerno.Agent.exe\\\"", arguments, StringComparison.Ordinal);
     }
 
     [Fact(DisplayName = "el nombre del servicio es el que el README dice")]

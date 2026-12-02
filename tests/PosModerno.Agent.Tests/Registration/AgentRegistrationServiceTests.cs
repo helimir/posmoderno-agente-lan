@@ -1,4 +1,5 @@
 using PosModerno.Agent.Configuration;
+using PosModerno.Agent.Logging;
 using PosModerno.Agent.Registration;
 using PosModerno.Agent.Tests.Fakes;
 using PosModerno.Agent.Transport;
@@ -24,18 +25,12 @@ public sealed class AgentRegistrationServiceTests
     private readonly FakeTokenStore _tokenStore = new();
     private readonly FakePrintAgentApiClient _api = new();
     private readonly FakeRegistrationSecretCleaner _cleaner = new();
+    private readonly SecretRedactor _redactor = new();
 
     [Fact(DisplayName = "el registro usa el secreto de una vez y guarda el token en el almacen")]
     public async Task The_registration_uses_the_one_time_secret_and_stores_the_token()
     {
-        var options = Options(registrationSecret: "el-secreto");
-
-        var service = new AgentRegistrationService(
-            _tokenStore,
-            _api,
-            _cleaner,
-            options,
-            Microsoft.Extensions.Logging.Abstractions.NullLogger<AgentRegistrationService>.Instance);
+        var service = Service(Options(registrationSecret: "el-secreto"));
 
         var credentials = await service.EnsureRegisteredAsync(CancellationToken.None);
 
@@ -48,14 +43,7 @@ public sealed class AgentRegistrationServiceTests
     [Fact(DisplayName = "el secreto de registro no se guarda en ningun sitio")]
     public async Task The_registration_secret_is_not_stored_anywhere()
     {
-        var options = Options(registrationSecret: "el-secreto-de-una-vez");
-
-        var service = new AgentRegistrationService(
-            _tokenStore,
-            _api,
-            _cleaner,
-            options,
-            Microsoft.Extensions.Logging.Abstractions.NullLogger<AgentRegistrationService>.Instance);
+        var service = Service(Options(registrationSecret: "el-secreto-de-una-vez"));
 
         var credentials = await service.EnsureRegisteredAsync(CancellationToken.None);
 
@@ -77,12 +65,7 @@ public sealed class AgentRegistrationServiceTests
     {
         _tokenStore.Seed(new PosModerno.Agent.Authentication.AgentCredentials(7, "el-token", "caja-01"));
 
-        var service = new AgentRegistrationService(
-            _tokenStore,
-            _api,
-            _cleaner,
-            Options(registrationSecret: "el-secreto"),
-            Microsoft.Extensions.Logging.Abstractions.NullLogger<AgentRegistrationService>.Instance);
+        var service = Service(Options(registrationSecret: "el-secreto"));
 
         var credentials = await service.EnsureRegisteredAsync(CancellationToken.None);
 
@@ -94,12 +77,7 @@ public sealed class AgentRegistrationServiceTests
     [Fact(DisplayName = "sin token guardado y sin secreto, el agente no puede hablar: lo dice")]
     public async Task Without_a_token_and_without_a_secret_the_agent_says_it_cannot_talk()
     {
-        var service = new AgentRegistrationService(
-            _tokenStore,
-            _api,
-            _cleaner,
-            Options(registrationSecret: ""),
-            Microsoft.Extensions.Logging.Abstractions.NullLogger<AgentRegistrationService>.Instance);
+        var service = Service(Options(registrationSecret: ""));
 
         var exception = await Assert.ThrowsAsync<AgentRegistrationException>(
             () => service.EnsureRegisteredAsync(CancellationToken.None));
@@ -111,14 +89,7 @@ public sealed class AgentRegistrationServiceTests
     [Fact(DisplayName = "el registro declara el nombre, la tienda y la instance_id")]
     public async Task The_registration_declares_the_name_the_store_and_the_instance_id()
     {
-        var options = Options(registrationSecret: "el-secreto");
-
-        var service = new AgentRegistrationService(
-            _tokenStore,
-            _api,
-            _cleaner,
-            options,
-            Microsoft.Extensions.Logging.Abstractions.NullLogger<AgentRegistrationService>.Instance);
+        var service = Service(Options(registrationSecret: "el-secreto"));
 
         await service.EnsureRegisteredAsync(CancellationToken.None);
 
@@ -128,6 +99,27 @@ public sealed class AgentRegistrationServiceTests
         Assert.Equal(1, request.StoreId);
         Assert.Equal("caja-01", request.InstanceId);
     }
+
+    [Fact(DisplayName = "el token se enmascara en el log: el log no lo puede delatar")]
+    public async Task The_token_is_masked_for_the_log()
+    {
+        var service = Service(Options(registrationSecret: "el-secreto"));
+
+        await service.EnsureRegisteredAsync(CancellationToken.None);
+
+        // El token queda declarado como secreto: si algo lo escribiera en el
+        // log, saldria enmascarado.
+        Assert.Equal("el token es ***", _redactor.Redact("el token es el-token"));
+    }
+
+    private AgentRegistrationService Service(AgentOptions options) =>
+        new(
+            _tokenStore,
+            _api,
+            _cleaner,
+            options,
+            _redactor,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<AgentRegistrationService>.Instance);
 
     private static AgentOptions Options(string registrationSecret) => new()
     {

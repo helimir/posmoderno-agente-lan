@@ -30,9 +30,15 @@ public sealed class WindowsServiceCommands
     ///
     /// REGLA que fija este metodo: *arranque automatico*. Una caja se apaga y
     /// se enciende: el agente tiene que volver solo.
+    ///
+    /// Y LAS COMILLAS DEL `binPath`: `sc.exe` tiene su propio analizador, en
+    /// el que una comilla suelta es un delimitador (y desaparece) y `\"` es
+    /// una comilla LITERAL. El camino del ejecutable tiene que conservar sus
+    /// comillas, porque `C:\Program Files\...` tiene espacios: por eso van
+    /// escapadas. El `DisplayName`, en cambio, no las quiere.
     /// </summary>
     public static string BuildCreateArguments(string serviceName, string executablePath, string displayName) =>
-        $"create {serviceName} binPath= \"{executablePath}\" start= auto DisplayName= \"{displayName}\"";
+        $"create {serviceName} binPath= \\\"{executablePath}\\\" start= auto DisplayName= \"{displayName}\"";
 
     /// <summary>
     /// Instala el servicio de Windows.

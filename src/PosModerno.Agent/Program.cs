@@ -131,16 +131,18 @@ public static class Program
 
         builder.Services.AddPrintAgent(builder.Configuration, redactor);
 
+        // `AddWindowsService` no hace nada fuera de Windows, y dentro solo
+        // si el proceso lo arranco el administrador de servicios. Tiene que
+        // registrarse ANTES de construir el contenedor: despues ya no hay
+        // nada que registrar.
+        builder.Services.AddWindowsService();
+
         using var host = builder.Build();
 
         if (command == AgentCommand.Rotate)
         {
             return await RotateAsync(host.Services).ConfigureAwait(false);
         }
-
-        // `AddWindowsService` no hace nada fuera de Windows, y dentro solo
-        // si el proceso lo arranco el administrador de servicios.
-        builder.Services.AddWindowsService();
 
         await host.RunAsync().ConfigureAwait(false);
 

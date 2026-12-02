@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using PosModerno.Agent.Authentication;
 using PosModerno.Agent.Configuration;
+using PosModerno.Agent.Logging;
 using PosModerno.Agent.Transport;
 
 namespace PosModerno.Agent.Registration;
@@ -29,6 +30,7 @@ public sealed class AgentRegistrationService : IAgentRegistrationService
     private readonly IPrintAgentApiClient _api;
     private readonly IRegistrationSecretCleaner _cleaner;
     private readonly AgentOptions _options;
+    private readonly SecretRedactor _redactor;
     private readonly ILogger<AgentRegistrationService> _logger;
 
     /// <summary>
@@ -39,12 +41,14 @@ public sealed class AgentRegistrationService : IAgentRegistrationService
         IPrintAgentApiClient api,
         IRegistrationSecretCleaner cleaner,
         AgentOptions options,
+        SecretRedactor redactor,
         ILogger<AgentRegistrationService> logger)
     {
         _tokenStore = tokenStore ?? throw new ArgumentNullException(nameof(tokenStore));
         _api = api ?? throw new ArgumentNullException(nameof(api));
         _cleaner = cleaner ?? throw new ArgumentNullException(nameof(cleaner));
         _options = options ?? throw new ArgumentNullException(nameof(options));
+        _redactor = redactor ?? throw new ArgumentNullException(nameof(redactor));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -55,6 +59,10 @@ public sealed class AgentRegistrationService : IAgentRegistrationService
 
         if (known is not null)
         {
+            // El token no se escribe nunca, pero el log lo enmascara por si
+            // acaso: una red de seguridad, no una costumbre.
+            _redactor.Add(known.Token);
+
             _logger.LogInformation(
                 "El agente ya esta registrado (agente {AgentId}): se usa el token guardado.",
                 known.AgentId);
@@ -95,6 +103,8 @@ public sealed class AgentRegistrationService : IAgentRegistrationService
             response.AgentId,
             response.Token,
             string.IsNullOrWhiteSpace(response.InstanceId) ? request.InstanceId : response.InstanceId);
+
+        _redactor.Add(credentials.Token);
 
         // El TOKEN se guarda cifrado (DPAPI). El secreto no: no se guarda.
         await _tokenStore.SaveAsync(credentials, cancellationToken).ConfigureAwait(false);
