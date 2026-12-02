@@ -160,7 +160,32 @@ public sealed class PrintAgentRunnerTests : IDisposable
         Assert.Single(_delay.Waits);
     }
 
-    private async Task RunUntilCancelledAsync(int heartbeats, FakeRegistrationService? registration = null)
+    [Fact(DisplayName = "el agente no pudo hablar con el servidor: lo dice con el motivo y nombra al servidor")]
+    public async Task The_agent_says_which_server_it_could_not_talk_to_and_why()
+    {
+        var registration = new FakeRegistrationService(new AgentCredentials(7, "el-token", "caja-01"));
+        registration.Failures.Enqueue(new HttpRequestException("Connection refused"));
+
+        _api.ScriptHeartbeat(new HeartbeatResponse("ok", 0, 20000, []));
+        _api.ScriptJobs(new JobsResponse([]));
+
+        var logger = new RecordingLogger<PrintAgentRunner>();
+
+        await RunUntilCancelledAsync(heartbeats: 1, registration, logger);
+
+        // El motivo Y el servidor: un aviso sin servidor no dice nada.
+        var message = Assert.Single(
+            logger.Errors,
+            line => line.Contains("servidor", StringComparison.OrdinalIgnoreCase));
+
+        Assert.Contains("pos.ejemplo.com", message, StringComparison.Ordinal);
+        Assert.Contains("Connection refused", message, StringComparison.Ordinal);
+    }
+
+    private async Task RunUntilCancelledAsync(
+        int heartbeats,
+        FakeRegistrationService? registration = null,
+        RecordingLogger<PrintAgentRunner>? logger = null)
     {
         var calls = 0;
 
@@ -174,10 +199,12 @@ public sealed class PrintAgentRunnerTests : IDisposable
             }
         };
 
-        await CreateRunner(registration).RunAsync(_cancellation.Token);
+        await CreateRunner(registration, logger).RunAsync(_cancellation.Token);
     }
 
-    private PrintAgentRunner CreateRunner(FakeRegistrationService? registration = null)
+    private PrintAgentRunner CreateRunner(
+        FakeRegistrationService? registration = null,
+        RecordingLogger<PrintAgentRunner>? logger = null)
     {
         registration ??= new FakeRegistrationService(new AgentCredentials(7, "el-token", "caja-01"));
 
@@ -193,7 +220,8 @@ public sealed class PrintAgentRunnerTests : IDisposable
             _api,
             processor,
             Microsoft.Extensions.Options.Options.Create(Options()),
-            Microsoft.Extensions.Logging.Abstractions.NullLogger<PrintAgentRunner>.Instance,
+            (Microsoft.Extensions.Logging.ILogger<PrintAgentRunner>?)logger
+                ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<PrintAgentRunner>.Instance,
             _delay);
     }
 

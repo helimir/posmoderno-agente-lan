@@ -13,9 +13,21 @@ namespace PosModerno.Agent.Tests.Configuration;
 /// bytes fiscales del comprobante: sin TLS, el trafico de la LAN vale tanto
 /// como la credencial de la caja. Por eso el agente NO acepta un `BaseUrl`
 /// que no sea HTTPS, ni siquiera para "probar".
+///
+/// Y LA EXCEPCION, QUE ES UNA EXCEPCION: el `http://` se acepta SOLO hacia el
+/// LOOPBACK (`localhost`, `127.0.0.1`, `::1`), donde el trafico no sale de la
+/// maquina, y SOLO si el entorno o la configuracion lo permiten. En cualquier
+/// otro host, el mensaje es el de siempre, el mismo de siempre.
 /// </summary>
 public sealed class AgentConfigurationValidatorTests
 {
+    /// <summary>
+    /// El mensaje del HTTPS obligatorio. Es el de siempre: la excepcion del
+    /// loopback no lo cambia, y por eso se escribe aqui, letra por letra.
+    /// </summary>
+    private const string HttpsObligatorio =
+        "Server.BaseUrl tiene que ser HTTPS: '{0}'. La validacion de certificados no se desactiva nunca.";
+
     [Fact(DisplayName = "una configuracion valida no produce ningun error")]
     public void A_valid_configuration_produces_no_errors()
     {
@@ -35,6 +47,70 @@ public sealed class AgentConfigurationValidatorTests
         var errors = AgentConfigurationValidator.Validate(options);
 
         Assert.Contains(errors, error => error.Contains("HTTPS", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "el https se acepta siempre: es la regla, no una excepcion")]
+    public void The_https_is_always_accepted()
+    {
+        var options = ValidOptions();
+        options.Server.BaseUrl = "https://pos.ejemplo.com";
+
+        Assert.Empty(AgentConfigurationValidator.Validate(options, "Production"));
+        Assert.Empty(AgentConfigurationValidator.Validate(options, "Development"));
+    }
+
+    [Fact(DisplayName = "el http hacia el loopback se acepta cuando la excepcion esta permitida")]
+    public void The_http_towards_the_loopback_is_accepted_when_the_exception_is_allowed()
+    {
+        var options = ValidOptions();
+        options.Server.BaseUrl = "http://127.0.0.1:8000";
+
+        // La excepcion permitida de forma explicita...
+        options.Server.AllowInsecureLoopback = true;
+
+        Assert.Empty(AgentConfigurationValidator.Validate(options, "Production"));
+
+        // ...y la que permite el entorno de desarrollo.
+        options.Server.AllowInsecureLoopback = null;
+
+        Assert.Empty(AgentConfigurationValidator.Validate(options, "Development"));
+    }
+
+    [Fact(DisplayName = "el http hacia un host que no es el loopback se rechaza con el mensaje de siempre")]
+    public void The_http_towards_a_host_that_is_not_the_loopback_is_rejected_with_the_usual_message()
+    {
+        var options = ValidOptions();
+        options.Server.BaseUrl = "http://192.168.1.10:8000";
+
+        // Con la excepcion ENCENDIDA: el mensaje es el de siempre, igual.
+        options.Server.AllowInsecureLoopback = true;
+
+        var errors = AgentConfigurationValidator.Validate(options, "Development");
+
+        Assert.Contains(string.Format(HttpsObligatorio, "http://192.168.1.10:8000"), errors);
+    }
+
+    [Fact(DisplayName = "con la excepcion apagada, el loopback tambien se rechaza")]
+    public void With_the_exception_off_the_loopback_is_rejected_too()
+    {
+        var options = ValidOptions();
+        options.Server.BaseUrl = "http://127.0.0.1:8000";
+        options.Server.AllowInsecureLoopback = false;
+
+        var errors = AgentConfigurationValidator.Validate(options, "Development");
+
+        Assert.Contains(string.Format(HttpsObligatorio, "http://127.0.0.1:8000"), errors);
+    }
+
+    [Fact(DisplayName = "fuera del desarrollo, el http se rechaza aunque no se diga nada")]
+    public void Outside_development_the_http_is_rejected_even_when_nothing_is_said()
+    {
+        var options = ValidOptions();
+        options.Server.BaseUrl = "http://localhost:8000";
+
+        var errors = AgentConfigurationValidator.Validate(options, "Production");
+
+        Assert.Contains(string.Format(HttpsObligatorio, "http://localhost:8000"), errors);
     }
 
     [Fact(DisplayName = "una URL de servidor que no es una URL absoluta se rechaza")]

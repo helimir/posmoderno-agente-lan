@@ -36,6 +36,7 @@ public sealed class PrintAgentRunner
     private readonly AgentOptions _options;
     private readonly ILogger<PrintAgentRunner> _logger;
     private readonly IAsyncDelay _delay;
+    private readonly string _serverHost;
 
     /// <summary>
     /// Crea el bucle del agente.
@@ -54,6 +55,10 @@ public sealed class PrintAgentRunner
         _options = options?.Value ?? throw new ArgumentNullException(nameof(options));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _delay = delay ?? throw new ArgumentNullException(nameof(delay));
+
+        // EL HOST del servidor: los avisos lo nombran, para que el que lee
+        // el log sepa de que servidor se esta hablando.
+        _serverHost = Configuration.ServerEndpointPolicy.HostOf(_options.Server.BaseUrl);
     }
 
     /// <summary>
@@ -129,10 +134,24 @@ public sealed class PrintAgentRunner
 
                 await _delay.DelayAsync(backoff.Next(), cancellationToken).ConfigureAwait(false);
             }
+            catch (HttpRequestException exception)
+            {
+                // EL CANAL: el agente no pudo hablar con el servidor. Se dice
+                // CON EL MOTIVO y CON EL SERVIDOR, porque un "fallo
+                // inesperado" no dice ni por que ni con quien. Y es el fallo
+                // mas esperado de todos: el servidor caido, el cable.
+                _logger.LogError(
+                    exception,
+                    "El agente no pudo hablar con el servidor {Server}: {Motivo}. Se reintenta.",
+                    _serverHost,
+                    exception.Message);
+
+                await _delay.DelayAsync(backoff.Next(), cancellationToken).ConfigureAwait(false);
+            }
             catch (Exception exception)
             {
-                // Un fallo de RED (el servidor caido, el cable): se reintenta
-                // con espera creciente. Rendirse aqui dejaria la caja muda.
+                // Lo que no sea del canal ni de la API: se reintenta con
+                // espera creciente. Rendirse aqui dejaria la caja muda.
                 _logger.LogError(exception, "Fallo inesperado en el bucle del agente: {Message}", exception.Message);
 
                 await _delay.DelayAsync(backoff.Next(), cancellationToken).ConfigureAwait(false);

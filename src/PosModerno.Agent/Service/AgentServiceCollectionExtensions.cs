@@ -33,10 +33,15 @@ public static class AgentServiceCollectionExtensions
     /// <param name="services">Los servicios.</param>
     /// <param name="configuration">La configuracion (raiz).</param>
     /// <param name="redactor">El ocultador de secretos del log.</param>
+    /// <param name="environmentName">
+    /// El entorno del proceso: es lo que decide, por defecto, si el `http://`
+    /// hacia el loopback se admite.
+    /// </param>
     public static IServiceCollection AddPrintAgent(
         this IServiceCollection services,
         IConfiguration configuration,
-        SecretRedactor redactor)
+        SecretRedactor redactor,
+        string? environmentName)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
@@ -44,13 +49,16 @@ public static class AgentServiceCollectionExtensions
 
         var options = configuration.Get<AgentOptions>() ?? new AgentOptions();
 
-        AgentConfigurationValidator.ValidateOrThrow(options);
+        AgentConfigurationValidator.ValidateOrThrow(options, environmentName);
 
         var dataDirectory = ResolveDataDirectory(options);
 
         services.AddSingleton(options);
         services.AddSingleton<IOptions<AgentOptions>>(Options.Create(options));
         services.AddSingleton(redactor);
+
+        // EL AVISO DE ARRANQUE: lo dice el log, si el canal va en claro.
+        services.AddSingleton<StartupNotifier>();
 
         // EL TOKEN EN REPOSO: cifrado con DPAPI, en el disco nunca en claro.
         services.AddSingleton<ITokenStore>(_ => new DpapiTokenStore(

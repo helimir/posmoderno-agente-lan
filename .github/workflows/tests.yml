@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  # La CI tambien se puede LANZAR A MANO, sobre cualquier rama: sin esto,
+  # una rama que no tiene un PR abierto no tiene forma de pasar por la
+  # matriz de Ubuntu y Windows.
+  workflow_dispatch:
 
 jobs:
   quality:

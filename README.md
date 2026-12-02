@@ -16,7 +16,9 @@ cuándo cortar el papel (el corte viaja dentro de los bytes).
   - **impresora de red** (TCP, `host:puerto`, normalmente el 9100);
   - **térmica USB** expuesta como un **puerto COM** por un driver que acepte
     ESC/POS en crudo.
-- **Acceso al servidor** del POS por **HTTPS** (el canal exige TLS).
+- **Acceso al servidor** del POS por **HTTPS** (el canal exige TLS). La única
+  excepción es el **loopback** (`localhost`, `127.0.0.1`, `::1`), y solo en
+  desarrollo: ver [El canal y el TLS](#el-canal-y-el-tls).
 
 **No hace falta instalar .NET**: el binario se publica *self-contained* (un solo
 fichero, con su propio runtime).
@@ -40,7 +42,8 @@ La configuración completa, con sus valores por defecto:
 
 | Clave | Qué es | Por defecto |
 |---|---|---|
-| `Server.BaseUrl` | La URL del servidor. **Siempre HTTPS**: el token viaja en la cabecera `Authorization` y el ticket lleva datos fiscales. | (obligatoria) |
+| `Server.BaseUrl` | La URL del servidor. **Siempre HTTPS**: el token viaja en la cabecera `Authorization` y el ticket lleva datos fiscales. La única excepción es el `http://` hacia el **loopback**, y solo si la excepción está permitida. | (obligatoria) |
+| `Server.AllowInsecureLoopback` | Si se permite el `http://` hacia el **loopback**. **Sin declararlo, lo decide el entorno del proceso**: `Development` lo permite, cualquier otro no. Declararlo manda sobre el entorno. | (lo decide el entorno) |
 | `Server.StoreId` | La tienda del agente. | (obligatoria) |
 | `Agent.Name` | La etiqueta del agente. **No es una clave**: dos cajas con el mismo nombre no se pisan. | (obligatoria) |
 | `Agent.InstanceId` | La identidad de la **instalación**. Un re-registro de la misma `instance_id` es el terminal reinstalado y mata el token anterior. | (obligatoria) |
@@ -90,6 +93,63 @@ El servicio arranca solo y sobrevive a los reinicios. Para depurar en consola:
 .\PosModerno.Agent.exe --console
 ```
 
+## El canal y el TLS
+
+El token del agente viaja en la cabecera `Authorization` y el ticket lleva
+datos fiscales: sin TLS, el tráfico de la LAN vale tanto como la credencial de
+la caja. Por eso el canal es **HTTPS**, y hay **tres ramas y ninguna más**:
+
+| La URL del servidor | Qué pasa |
+|---|---|
+| `https://pos.ejemplo.com` | **Siempre.** Es la regla. La validación de certificados sigue igual. |
+| `http://localhost:8000` (o `127.0.0.1`, o `::1`) | **Solo si la excepción está permitida.** El tráfico no sale de la máquina, así que el token no viaja por la red. |
+| `http://192.168.1.10:8000` (o cualquier otro host) | **Nunca.** El agente no arranca, con el mismo error de siempre. |
+
+### Cuándo está permitida la excepción
+
+**Lo decide el entorno del proceso**, no el código:
+
+- **`Development`** → la excepción está **permitida**. Es lo que permite probar
+  el canal contra el servidor de desarrollo, que en `local` no exige TLS.
+- **Cualquier otro entorno** (`Production`, y el que trae el servicio de
+  Windows instalado) → la excepción está **apagada**. Una caja no habla en
+  claro.
+
+El entorno se declara con la variable de entorno `DOTNET_ENVIRONMENT`:
+
+```powershell
+$env:DOTNET_ENVIRONMENT = "Development"
+.\PosModerno.Agent.exe --console
+```
+
+Y **`Server.AllowInsecureLoopback` manda sobre el entorno** cuando está
+declarado: `false` apaga la excepción incluso en desarrollo, y `true` la
+enciende incluso en producción (una decisión explícita del operador).
+
+### Y el agente lo dice en voz alta
+
+Cuando arranca con el canal en claro, el **log de arranque** lleva un aviso
+que dice las tres cosas: que va **en claro**, **por qué** se permite (el
+loopback: el tráfico no sale de la máquina) y **a quién** va (el host):
+
+```
+[WRN] (PosModerno.Agent.Logging.StartupNotifier) El servidor localhost se alcanza EN CLARO
+(http, sin TLS): el token y los bytes del ticket viajan sin cifrar. Solo se permite porque el
+destino es el LOOPBACK de esta maquina (localhost, 127.0.0.1 o ::1): el trafico no sale de la
+maquina. En cualquier otro host el agente NO arranca.
+```
+
+Sin excepción no hay aviso: con `https://` el arranque es silencioso, porque no
+hay nada que avisar.
+
+### Lo que NO cambia
+
+- **La validación de certificados no se toca.** En `http://` no hay certificado
+  que validar; en `https://` sigue mandando la validación normal, sin
+  excepciones ni atajos.
+- **El token y el secreto de registro no se aflojan.** Lo que viaja en claro es
+  el tráfico de la caja, y solo dentro de la propia máquina.
+
 ## Los comandos
 
 | Comando | Qué hace |
@@ -119,6 +179,9 @@ Ni el log ni el journal llevan nunca el token ni el secreto de registro.
 | Síntoma | Qué significa |
 |---|---|
 | `401` en los logs | El token fue **revocado** en el servidor. El agente **para**: hay que volver a registrarlo (el registro **reemplaza** la fila y entrega un token nuevo). |
+| «Server.BaseUrl tiene que ser HTTPS» | La URL es `http://` y la excepción del loopback no está permitida. O el host no es el loopback (entonces **nunca** se admite), o el entorno no es `Development` (o `AllowInsecureLoopback` está en `false`). |
+| «El servidor no pudo hablar con el servidor…» | El agente no llegó al servidor: el motivo está en la misma línea (la red, el DNS, el servidor caído). Se reintenta con espera creciente. |
+| «El servidor no registró al agente de la tienda N…» | El servidor **rechazó** el registro y dice por qué (la tienda no existe, el secreto no coincide, el canal está apagado). No se reintenta: es una decisión del servidor o un problema de configuración. |
 | El servicio no imprime nada | Compruebe que el interruptor `PRINT_LAN_AGENT_ENABLED` está **encendido** en el servidor, y que la tienda del agente es la del destino de impresión. |
 | La impresora no responde | Pruebe el destino: `Test-NetConnection <host> -Port <puerto>`. El agente **no** reescribe ni reintenta con otros bytes: informa del fallo. |
 | «error de TLS» | El certificado del servidor no es válido **para ese nombre**. Se **no** desactiva la validación: se corrige el certificado. |
