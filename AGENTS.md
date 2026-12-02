@@ -214,3 +214,17 @@ esta. Ademas hay un **ocultador de secretos** (`SecretRedactor`) que
 sustituye el token y el secreto de registro por `***` en cualquier linea, por
 si acaso.
 
+### 10.7 El espanol del codigo, sin tildes
+
+Los **comentarios de dominio del codigo fuente van en espanol y SIN TILDES**
+(`configuracion`, `peticion`, `impresion`, `ningun`). Es la misma convencion
+que usa el servidor (`pos-moderno-v2`): sus classes de impression escriben
+`configuracion`, `rotacion` y `estado_invalido` sin tildes, y sus
+identificadores tampoco las llevan.
+
+El motivo es practico: un fuente ASCII no tiene problema de codificacion en
+ningun editor, en ninguna maquina y en ningun `diff`. Los textos que lee una
+persona (el README, este AGENTS.md, los mensajes que el agente imprime en
+consola) **si** llevan tildes.
+
+
