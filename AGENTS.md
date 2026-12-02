@@ -262,9 +262,26 @@ Antes de registrar el servicio se comprueba, y se dice lo que falte:
    ninguno ni pide que se le eleve nada: lo dice y el tecnico lo repite desde
    una consola de administrador.
 
-Y el `DisplayName` **no** lleva las comillas escapadas: el analizador de
-`sc.exe` las quita. Las escapadas (`\"`) son solo del `binPath`, que las
-necesita cuando el camino tiene espacios.
+Y EL `DisplayName` **no** lleva las comillas escapadas: el analizador de
+`sc.exe` las quita, y el nombre del servicio se veria con comillas dentro.
+
+### 10.10 El `binPath` se prueba y SE COMPRUEBA (F3, 2026-12-02)
+
+**El analizador de `sc.exe` no esta documentado**, y con un camino CON
+ESPACIOS la forma equivocada no da error: `sc.exe` responde con su texto de
+uso y no registra nada. Eso lo vio la CI de Windows (que corre con permisos
+de administrador) y no lo veia nadie en local.
+
+Por eso el agente:
+
+1. **prueba las formas conocidas, en orden** (`BinPathForm.Bare` y
+   `BinPathForm.Escaped`), y se queda con la primera que el gestor de
+   servicios ACEPTE;
+2. **comprueba lo que quedo registrado** (`sc qc`): el `ImagePath` tiene que
+   ser el ejecutable que se pidio. Un camino con espacios registrado SIN
+   comillas es un servicio que no arranca, y es mejor enterarse en el
+   `install` que en la caja.
+
 
 
 

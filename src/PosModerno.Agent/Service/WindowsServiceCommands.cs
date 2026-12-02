@@ -43,19 +43,64 @@ public sealed class WindowsServiceCommands
     }
 
     /// <summary>
+    /// La FORMA del `binPath` que se pasa a `sc.exe`.
+    ///
+    /// REGLA que fija esta enumeracion: *el analizador de `sc.exe` no esta
+    /// documentado*.
+    ///
+    /// Con un camino CON ESPACIOS, el valor del `binPath` se puede partir y
+    /// `sc.exe` responde con su texto de uso (y no registra nada). Que forma
+    /// acepte depende de la version de Windows, asi que el agente prueba las
+    /// formas conocidas, en orden, y se queda con la primera que el gestor de
+    /// servicios ACEPTE.
+    ///
+    /// Y DESPUES SE COMPRUEBA LO QUE QUEDO REGISTRADO (en `InstallAsync`):
+    /// un servicio cuyo camino se registro sin comillas no arranca, porque
+    /// Windows no encuentra el ejecutable en un camino con espacios.
+    /// </summary>
+    public enum BinPathForm
+    {
+        /// <summary>Las comillas del valor, sin escapar: `binPath= "C:\..."`.</summary>
+        Bare = 0,
+
+        /// <summary>Las comillas del valor, escapadas: `binPath= \"C:\...\"`.</summary>
+        Escaped = 1,
+    }
+
+    /// <summary>
+    /// Las formas que se prueban, en orden.
+    /// </summary>
+    private static readonly BinPathForm[] BinPathForms = [BinPathForm.Bare, BinPathForm.Escaped];
+
+    /// <summary>
     /// Los argumentos con los que se registra el servicio.
     ///
     /// REGLA que fija este metodo: *arranque automatico*. Una caja se apaga y
     /// se enciende: el agente tiene que volver solo.
     ///
-    /// Y LAS COMILLAS DEL `binPath`: `sc.exe` tiene su propio analizador, en
-    /// el que una comilla suelta es un delimitador (y desaparece) y `\"` es
-    /// una comilla LITERAL. El camino del ejecutable tiene que conservar sus
-    /// comillas, porque `C:\Program Files\...` tiene espacios: por eso van
-    /// escapadas. El `DisplayName`, en cambio, no las quiere.
+    /// Y LAS COMILLAS: el `DisplayName` NO las lleva escapadas (el analizador
+    /// de `sc.exe` las quita, y el nombre se veria con comillas dentro). Del
+    /// `binPath` hay dos formas, porque su analizador no esta documentado:
+    /// ver `BinPathForm`.
     /// </summary>
     public static string BuildCreateArguments(string serviceName, string executablePath, string displayName) =>
-        $"create {serviceName} binPath= \\\"{executablePath}\\\" start= auto DisplayName= \"{displayName}\"";
+        BuildCreateArguments(serviceName, executablePath, displayName, BinPathForm.Bare);
+
+    /// <summary>
+    /// Los argumentos del registro, en una forma concreta.
+    /// </summary>
+    public static string BuildCreateArguments(
+        string serviceName,
+        string executablePath,
+        string displayName,
+        BinPathForm form)
+    {
+        var quoted = form == BinPathForm.Escaped
+            ? $"\\\"{executablePath}\\\""
+            : $"\"{executablePath}\"";
+
+        return $"create {serviceName} binPath= {quoted} start= auto DisplayName= \"{displayName}\"";
+    }
 
     /// <summary>
     /// Instala el servicio de Windows.
@@ -97,14 +142,53 @@ public sealed class WindowsServiceCommands
                 1);
         }
 
-        var created = await RunAsync(
-            "sc.exe",
-            BuildCreateArguments(_serviceName, executablePath, DisplayName),
-            cancellationToken).ConfigureAwait(false);
+        var registered = false;
+        var lastError = string.Empty;
+        var lastExitCode = 1;
 
-        if (created.ExitCode != 0)
+        // EL ANALIZADOR DE `sc.exe` NO ESTA DOCUMENTADO: se prueban las
+        // formas conocidas, en orden, y se usa la primera que el gestor de
+        // servicios ACEPTE. Con un camino con espacios, la forma equivocada
+        // no da error: `sc.exe` responde con su texto de uso.
+        foreach (var form in BinPathForms)
         {
-            return new ServiceCommandResult(false, $"No se pudo instalar el servicio: {created.Output}", created.ExitCode);
+            var created = await RunAsync(
+                "sc.exe",
+                BuildCreateArguments(_serviceName, executablePath, DisplayName, form),
+                cancellationToken).ConfigureAwait(false);
+
+            if (created.ExitCode == 0)
+            {
+                registered = true;
+                break;
+            }
+
+            lastError = created.Output;
+            lastExitCode = created.ExitCode;
+        }
+
+        if (!registered)
+        {
+            return new ServiceCommandResult(
+                false,
+                $"No se pudo instalar el servicio: {lastError}",
+                lastExitCode);
+        }
+
+        // LO QUE QUEDO REGISTRADO: el `ImagePath` tiene que ser el ejecutable
+        // que se pidio. Un camino con espacios registrado SIN comillas es un
+        // servicio que no arranca, y es mejor enterarse aqui.
+        var registered_ = await RunAsync("sc.exe", $"qc {_serviceName}", cancellationToken).ConfigureAwait(false);
+
+        if (!registered_.Output.Contains(executablePath, StringComparison.OrdinalIgnoreCase))
+        {
+            await RunAsync("sc.exe", $"delete {_serviceName}", cancellationToken).ConfigureAwait(false);
+
+            return new ServiceCommandResult(
+                false,
+                $"El servicio se registro con un camino que no es el esperado ('{executablePath}'). " +
+                "Se ha eliminado: un servicio que no arranca es peor que no registrarlo.",
+                1);
         }
 
         await RunAsync(

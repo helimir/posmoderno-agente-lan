@@ -31,10 +31,12 @@ public sealed class WindowsServiceCommandsTests
         Assert.Contains(@"C:\Program Files\PosModerno\agente-lan\PosModerno.Agent.exe", arguments, StringComparison.Ordinal);
         Assert.Contains(WindowsServiceCommands.DisplayName, arguments, StringComparison.Ordinal);
 
-        // El camino del ejecutable conserva SUS comillas: `sc.exe` quita las
-        // comillas sueltas y las deja si van escapadas. Un camino con
+        // El camino del ejecutable va CON sus comillas: un camino con
         // espacios sin comillas es un servicio que no arranca.
-        Assert.Contains("binPath= \\\"C:\\Program Files\\PosModerno\\agente-lan\\PosModerno.Agent.exe\\\"", arguments, StringComparison.Ordinal);
+        Assert.Contains(
+            "binPath= \"C:\\Program Files\\PosModerno\\agente-lan\\PosModerno.Agent.exe\"",
+            arguments,
+            StringComparison.Ordinal);
     }
 
     [Fact(DisplayName = "el DisplayName NO lleva las comillas escapadas: el analizador de sc.exe las quita")]
@@ -45,11 +47,49 @@ public sealed class WindowsServiceCommandsTests
             @"C:\agente\PosModerno.Agent.exe",
             WindowsServiceCommands.DisplayName);
 
-        // El `binPath` con espacios necesita `\"` (comilla literal); el
-        // `DisplayName` no: con `\"` el nombre del servicio se veria con las
-        // comillas dentro.
+        // El `DisplayName` va con las comillas sueltas: el analizador de
+        // `sc.exe` las quita, y el nombre del servicio se veria con comillas
+        // dentro si，使之an literales.
         Assert.Contains("DisplayName= \"POS Moderno - Agente LAN\"", arguments, StringComparison.Ordinal);
         Assert.DoesNotContain("DisplayName= \\\"", arguments, StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "el binPath se pasa con las comillas del valor, sin partirlo por los espacios")]
+    public void The_bin_path_is_passed_with_the_quotes_of_the_value()
+    {
+        var arguments = WindowsServiceCommands.BuildCreateArguments(
+            WindowsServiceCommands.ServiceName,
+            @"C:\Program Files\PosModerno\agente-lan\PosModerno.Agent.exe",
+            WindowsServiceCommands.DisplayName);
+
+        // El valor del `binPath` NO se puede partir: si el analizador de
+        // `sc.exe` no entiende las comillas, el camino con espacios se
+        // parte en palabras sueltas y `sc.exe` responde con su texto de uso.
+        Assert.Contains(
+            "binPath= \"C:\\Program Files\\PosModerno\\agente-lan\\PosModerno.Agent.exe\"",
+            arguments,
+            StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "las dos formas del binPath se prueban, en orden")]
+    public void Both_bin_path_forms_are_tried_in_order()
+    {
+        var executable = @"C:\Program Files\PosModerno\agente-lan\PosModerno.Agent.exe";
+
+        var bare = WindowsServiceCommands.BuildCreateArguments(
+            WindowsServiceCommands.ServiceName,
+            executable,
+            WindowsServiceCommands.DisplayName,
+            WindowsServiceCommands.BinPathForm.Bare);
+
+        var escaped = WindowsServiceCommands.BuildCreateArguments(
+            WindowsServiceCommands.ServiceName,
+            executable,
+            WindowsServiceCommands.DisplayName,
+            WindowsServiceCommands.BinPathForm.Escaped);
+
+        Assert.Contains($"binPath= \"{executable}\"", bare, StringComparison.Ordinal);
+        Assert.Contains($"binPath= \\\"{executable}\\\"", escaped, StringComparison.Ordinal);
     }
 
     [Fact(DisplayName = "el nombre del servicio es el que el README dice")]
@@ -123,7 +163,6 @@ public sealed class WindowsServiceCommandsTests
 
                 return;
             }
-
             // Sin permisos: se dice, y no se inventa ninguno.
             Assert.False(result.Success);
             Assert.Contains("administrador", result.Message, StringComparison.OrdinalIgnoreCase);
