@@ -112,6 +112,43 @@ public sealed class AgentRegistrationServiceTests
         Assert.Equal("el token es ***", _redactor.Redact("el token es el-token"));
     }
 
+    [Fact(DisplayName = "el servidor rechazo el registro: el agente lo dice con el motivo y no se reintenta")]
+    public async Task A_rejected_registration_says_the_reason_and_does_not_retry()
+    {
+        // EL SERVIDOR dice por que: la tienda no existe.
+        _api.RegistrationFailures.Enqueue(new AgentApiException(
+            "La tienda 1 no existe: no hay agente que registrar.",
+            System.Net.HttpStatusCode.UnprocessableEntity,
+            isTransient: false));
+
+        var service = Service(Options(registrationSecret: "el-secreto"));
+
+        var exception = await Assert.ThrowsAsync<AgentRegistrationException>(
+            () => service.EnsureRegisteredAsync(CancellationToken.None));
+
+        // El motivo del servidor, tal cual.
+        Assert.Contains("La tienda 1 no existe", exception.Message, StringComparison.Ordinal);
+
+        // Y la tienda, que es lo que no se pudo resolver.
+        Assert.Contains("tienda 1", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "el servidor caido al registrar NO es un rechazo: se reintenta")]
+    public async Task A_server_down_while_registering_is_not_a_rejection()
+    {
+        _api.RegistrationFailures.Enqueue(new AgentApiException(
+            "El servidor no pudo servir la peticion.",
+            System.Net.HttpStatusCode.ServiceUnavailable,
+            isTransient: true));
+
+        var service = Service(Options(registrationSecret: "el-secreto"));
+
+        // Un 5xx es el servidor caido: eso se reintenta, y no se dice que el
+        // agente se rinde.
+        await Assert.ThrowsAsync<AgentApiException>(
+            () => service.EnsureRegisteredAsync(CancellationToken.None));
+    }
+
     private AgentRegistrationService Service(AgentOptions options) =>
         new(
             _tokenStore,

@@ -9,19 +9,44 @@ namespace PosModerno.Agent.Configuration;
 /// El servidor exige TLS, la tienda tiene que existir y la impresora tiene
 /// que tener destino. Un agente que arranca con la configuracion rota
 /// falla en la caja, delante del cliente, y no en la tienda.
+///
+/// Y EL CANAL TIENE TRES RAMAS, Y NINGUNA MAS:
+///
+///  1. `https://` -> vale. Siempre.
+///  2. `http://` hacia el LOOPBACK -> vale SOLO si la excepcion esta
+///     permitida (el entorno o la configuracion).
+///  3. `http://` hacia cualquier otro host -> NO vale, y el error es el de
+///     siempre.
+///
+/// Y LA VALIDACION DE CERTIFICADOS NO SE TOCA: en `http://` no hay
+/// certificado que validar, y en `https://` sigue mandando la validacion
+/// normal.
 /// </summary>
 public static class AgentConfigurationValidator
 {
     /// <summary>
     /// Devuelve la lista de errores. Vacia = configuracion valida.
     /// </summary>
-    public static IReadOnlyList<string> Validate(AgentOptions options)
+    /// <param name="options">La configuracion.</param>
+    public static IReadOnlyList<string> Validate(AgentOptions options) =>
+        Validate(options, ServerEndpointPolicy.ProductionEnvironment);
+
+    /// <summary>
+    /// Devuelve la lista de errores, con el ENTORNO del proceso.
+    /// </summary>
+    /// <param name="options">La configuracion.</param>
+    /// <param name="environmentName">
+    /// El entorno del proceso. Es el que decide, por defecto, si la
+    /// excepcion del loopback esta permitida: `Development` si, cualquier
+    /// otro no.
+    /// </param>
+    public static IReadOnlyList<string> Validate(AgentOptions options, string? environmentName)
     {
         ArgumentNullException.ThrowIfNull(options);
 
         var errors = new List<string>();
 
-        ValidateServer(options.Server, errors);
+        ValidateServer(options.Server, errors, environmentName);
         ValidateIdentity(options.Agent, errors);
         ValidatePrinters(options.Printers, errors);
         ValidateTokenStore(options.TokenStore, errors);
@@ -33,9 +58,19 @@ public static class AgentConfigurationValidator
     /// Lanza la excepcion con TODOS los errores, o no hace nada si la
     /// configuracion es valida.
     /// </summary>
-    public static void ValidateOrThrow(AgentOptions options)
+    /// <param name="options">La configuracion.</param>
+    public static void ValidateOrThrow(AgentOptions options) =>
+        ValidateOrThrow(options, ServerEndpointPolicy.ProductionEnvironment);
+
+    /// <summary>
+    /// Lanza la excepcion con TODOS los errores, o no hace nada si la
+    /// configuracion es valida.
+    /// </summary>
+    /// <param name="options">La configuracion.</param>
+    /// <param name="environmentName">El entorno del proceso.</param>
+    public static void ValidateOrThrow(AgentOptions options, string? environmentName)
     {
-        var errors = Validate(options);
+        var errors = Validate(options, environmentName);
 
         if (errors.Count == 0)
         {
@@ -48,7 +83,7 @@ public static class AgentConfigurationValidator
             string.Join(Environment.NewLine, errors.Select(error => "  - " + error)));
     }
 
-    private static void ValidateServer(ServerOptions server, List<string> errors)
+    private static void ValidateServer(ServerOptions server, List<string> errors, string? environmentName)
     {
         if (string.IsNullOrWhiteSpace(server.BaseUrl))
         {
@@ -58,11 +93,15 @@ public static class AgentConfigurationValidator
         {
             errors.Add($"Server.BaseUrl no es una URL absoluta: '{server.BaseUrl}'.");
         }
-        else if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        else if (!EsCanalAdmisible(server, uri, environmentName))
         {
             // El canal del agente lleva el token en la cabecera y los bytes
             // fiscales del comprobante: sin TLS, el trafico de la LAN vale
             // tanto como la credencial de la caja.
+            //
+            // Y LA EXCEPCION: el `http://` hacia el LOOPBACK, donde el
+            // trafico no sale de la maquina, y solo si la excepcion esta
+            // permitida. En cualquier otro host, el error es el de siempre.
             errors.Add(
                 $"Server.BaseUrl tiene que ser HTTPS: '{server.BaseUrl}'. " +
                 "La validacion de certificados no se desactiva nunca.");
@@ -72,6 +111,30 @@ public static class AgentConfigurationValidator
         {
             errors.Add("Server.StoreId tiene que ser el identificador de una tienda de verdad.");
         }
+    }
+
+    /// <summary>
+    /// ¿El canal es admisible? Las TRES ramas, y ninguna mas.
+    /// </summary>
+    private static bool EsCanalAdmisible(ServerOptions server, Uri uri, string? environmentName)
+    {
+        // 1. `https://` -> SIEMPRE.
+        if (string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        // 2. `http://` hacia el LOOPBACK -> solo si la excepcion esta
+        //    permitida (el entorno o la configuracion).
+        if (ServerEndpointPolicy.IsInsecureLoopback(uri)
+            && ServerEndpointPolicy.AllowsInsecureLoopback(server, environmentName))
+        {
+            return true;
+        }
+
+        // 3. Cualquier otra cosa: `http://` hacia otro host, o un esquema
+        //    que no es ni `http` ni `https`.
+        return false;
     }
 
     private static void ValidateIdentity(AgentIdentityOptions agent, List<string> errors)
