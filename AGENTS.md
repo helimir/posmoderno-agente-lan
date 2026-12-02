@@ -148,3 +148,140 @@ ejecutable en consola para que el técnico del cliente pueda depurar (`--console
 | Las rutas y los middleware | `routes/api.php`, `app/Http/Middleware/PrintAgent*.php` |
 | El generador y el congelado de los bytes | `app/Print/EscposRenderer.php`, `app/Print/PrintJobDispatcher.php` |
 | La decisión estructural | `D:\htdocs\pos-moderno-v2\docs\adr\0005-bytes-escpos-en-el-servidor.md` |
+
+## 10. Lo que la implementación decidió (2026-12-01)
+
+Estas decisiones **no cambian el contrato** de las secciones anteriores; son
+las que diambil al escribir el código, y conviene conocerlas para no
+"arreglar" algo que esta bien.
+
+### 10.1 El nucleo es portable y el servicio es de Windows
+
+**El proyecto es UNO, con TFM `net10.0`** (no `net10.0-windows`). Se registra
+el servicio con `Microsoft.Extensions.Hosting.WindowsServices`, que:
+
+- publica un ensamblado `lib/net10.0` (portable) — comprobado en el paquete
+  10.0.0, no en la documentacion;
+- `UseWindowsService()`/`AddWindowsService()` son **conscientes del contexto**:
+  solo activan el lifetime de servicio si el proceso lo arranco el
+  administrador de servicios (`WindowsServiceHelpers.IsWindowsService()`).
+
+Por eso **no hay un proyecto aparte solo-Windows**: la CI compila y prueba el
+mismo TFM en Ubuntu y en Windows, y el binario publicado es uno solo.
+
+Lo que **si** es exclusivo de Windows, y por diseño:
+
+- `DpapiTokenStore` (el token en reposo): **se niega a funcionar** fuera de
+  Windows, en vez de escribir el token en claro.
+- `SerialPrinterWriter` (el puerto COM): falla con un motivo claro fuera de
+  Windows.
+- Los comandos `install`/`uninstall`/`start`/`stop`/`status`: en Linux dicen
+  que no hay servicio.
+
+### 10.2 Los nombres de los tests
+
+El nombre del metodo va **en ingles** (los identificadores son ingles) y el
+`DisplayName` va **en espanol**, declarando la regla que fija:
+`[Fact(DisplayName = "el hash se verifica ANTES de escribir")]`. Es la
+convencion de todo el repositorio.
+
+### 10.3 El hash que se informa
+
+Cuando el payload **no cuadra** con su hash, no se escribe nada y se informa
+el fallo **con el hash del TRABAJO**, no con el hash de los bytes received.
+El servidor exige que el `payload_sha256` del resultado sea el del trabajo:
+informar el hash corrupto daria un 422 y el trabajo se volveria a ofrecer
+para siempre.
+
+### 10.4 El journal y el fallo
+
+En el journal, `Failed` **tambien es terminal**: un trabajo que ya se intento
+no se reimprime. Lo que se reintenta es el **ticket**, desde el backoffice,
+con un trabajo **nuevo** (`reason = 'reprint'`).
+
+### 10.5 El secreto de registro
+
+El secreto **no se guarda** en el almacen, ni en el journal, ni en el log. El
+agente, ademas, **borra `RegistrationSecret` de `appsettings.json`** despues
+de usarlo (si puede; si el fichero esta en solo lectura, lo dice en el log y
+el tecnico lo borra a mano). El servidor ya lo rota en cada emision.
+
+### 10.6 El log
+
+El log va a un fichero rotado (`agente.log`, con la fecha en el nombre cuando
+rota), **nunca** al Event Log de forma obligatoria: el README dice donde
+esta. Ademas hay un **ocultador de secretos** (`SecretRedactor`) que
+sustituye el token y el secreto de registro por `***` en cualquier linea, por
+si acaso.
+
+### 10.7 El español del codigo, sin tildes
+
+Los **comentarios de dominio del codigo fuente van en español y SIN TILDES**
+(`configuracion`, `peticion`, `impresion`, `ningun`). Es la misma convencion
+que usa el servidor (`pos-moderno-v2`): sus clases de impresion escriben
+`configuracion`, `rotacion` y `estado_invalido` sin tildes, y sus
+identificadores tampoco las llevan.
+
+El motivo es practico: un fuente ASCII no tiene problema de codificacion en
+ningun editor, en ninguna maquina y en ningun `diff`. Los textos que lee una
+persona (el README, este AGENTS.md, los mensajes que el agente imprime en
+consola) **si** llevan tildes.
+
+### 10.8 El journal registra el INTENTO antes del papel (F3, 2026-12-02)
+
+**REGLA que fija esta clase: el journal se escribe ANTES de los bytes.**
+
+El orden completo es: `journal (Attempted)` -> **papel** -> `journal (Printed)`
+-> `servidor`. Y la linea del intento va con *flush a disco*: esta en el disco
+antes de que el escritor reciba un solo byte.
+
+Por que: si el journal se escribiera **despues** del papel, un proceso que
+muriese entre los dos dejaria el trabajo **sin rastro**. El lease venceria, el
+barrido lo devolveria a `queued`, el agente lo volveria a recibir, su
+`FindAsync` no encontraria nada y **imprimiria el mismo ticket otra vez**. Y un
+ticket duplicado es PEOR que un ticket pendiente: el papel ya salio y nadie
+puede saber que salio dos veces.
+
+Con el intento por delante, **cualquier** entrada previa de un `job_id`
+(`Attempted`, `Printed` o `Failed`) significa "esto ya se toco": no se
+reimprime, se cierra el trabajo y se dice.
+
+Y QUE SE INFORMA DE UN `Attempted` SIN `Printed`: **`failed`**. El agente no
+puede saber si el papel salio, y afirmar que si seria mentir: un ticket
+perdido en silencio es PEOR que un ticket fallido y visible. El `failed` deja
+el trabajo en el backoffice, a la vista, para que el operador decida (y lo
+que se reintenta es el ticket, con un trabajo NUEVO).
+
+### 10.9 `install` comprueba antes de llamar a `sc.exe`
+
+Antes de registrar el servicio se comprueba, y se dice lo que falte:
+
+1. **El ejecutable existe** en la ruta. Si no existe, no se registra el
+   servicio: un servicio que no arranca es peor que no registrarlo.
+2. **La sesion tiene permisos de administrador.** El agente **no se inventa**
+   ninguno ni pide que se le eleve nada: lo dice y el tecnico lo repite desde
+   una consola de administrador.
+
+Y EL `DisplayName` **no** lleva las comillas escapadas: el analizador de
+`sc.exe` las quita, y el nombre del servicio se veria con comillas dentro.
+
+### 10.10 El `binPath` se prueba y SE COMPRUEBA (F3, 2026-12-02)
+
+**El analizador de `sc.exe` no esta documentado**, y con un camino CON
+ESPACIOS la forma equivocada no da error: `sc.exe` responde con su texto de
+uso y no registra nada. Eso lo vio la CI de Windows (que corre con permisos
+de administrador) y no lo veia nadie en local.
+
+Por eso el agente:
+
+1. **prueba las formas conocidas, en orden** (`BinPathForm.Bare` y
+   `BinPathForm.Escaped`), y se queda con la primera que el gestor de
+   servicios ACEPTE;
+2. **comprueba lo que quedo registrado** (`sc qc`): el `ImagePath` tiene que
+   ser el ejecutable que se pidio. Un camino con espacios registrado SIN
+   comillas es un servicio que no arranca, y es mejor enterarse en el
+   `install` que en la caja.
+
+
+
+
