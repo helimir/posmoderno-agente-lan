@@ -67,39 +67,89 @@ public sealed class WindowsServiceCommandsTests
         var result = await commands.InstallAsync(missing, CancellationToken.None);
 
         Assert.False(result.Success);
-        Assert.Contains(missing, result.Message, StringComparison.Ordinal);
+
+        if (OperatingSystem.IsWindows())
+        {
+            // El motivo: el ejecutable no esta donde se dijo.
+            Assert.Contains(missing, result.Message, StringComparison.Ordinal);
+            return;
+        }
+
+        // Fuera de Windows no hay servicio que registrar: eso es lo que se dice.
+        Assert.Contains("Windows", result.Message, StringComparison.Ordinal);
     }
 
     [Fact(DisplayName = "instalar el servicio avisa de que hace falta una sesion con permisos de administrador")]
     public async Task Installing_the_service_says_that_an_administrator_session_is_needed()
     {
-        var commands = new WindowsServiceCommands();
+        // Un servicio de usar y tirar: el de la caja no se toca.
+        var commands = new WindowsServiceCommands("PosModernoAgentePruebaTemporal");
 
-        // El ejecutable existe (el propio agente), para que la comprobacion
-        // que falla sea la de los permisos y no la del fichero.
-        var result = await commands.InstallAsync(Environment.ProcessPath ?? "PosModerno.Agent.exe", CancellationToken.None);
+        // Un ejecutable cuya RUTA TIENE ESPACIOS: es el caso que obliga a
+        // escapar las comillas del `binPath`, y el que `sc.exe` no perdona.
+        var directory = Path.Combine(Path.GetTempPath(), "PosModerno prueba con espacios");
+        Directory.CreateDirectory(directory);
 
+        var executable = Path.Combine(directory, "PosModerno.Agent.exe");
+        File.WriteAllText(executable, string.Empty);
+
+        try
+        {
+            // Si una prueba anterior dejo el servicio de usar y tirar
+            //colgado, se quita antes: si no, `sc.exe create` falla con "ya
+            // existe" y la prueba no diria nada del sintaxis.
+            await commands.UninstallAsync(CancellationToken.None);
+
+            var result = await commands.InstallAsync(executable, CancellationToken.None);
+
+            if (!OperatingSystem.IsWindows())
+            {
+                Assert.False(result.Success);
+                Assert.Contains("Windows", result.Message, StringComparison.Ordinal);
+                return;
+            }
+
+            if (IsAdministrator())
+            {
+                // Con permisos, el servicio se REGISTRA de verdad: esto es lo
+                // que prueba que la sintaxis de `sc.exe` (el `binPath` con
+                // espacios) la entiende el gestor de servicios.
+                Assert.True(result.Success, result.Message);
+
+                var state = await commands.StatusAsync(CancellationToken.None);
+
+                Assert.True(state.Success, state.Message);
+                Assert.Contains("PosModernoAgentePruebaTemporal", state.Message, StringComparison.Ordinal);
+
+                return;
+            }
+
+            // Sin permisos: se dice, y no se inventa ninguno.
+            Assert.False(result.Success);
+            Assert.Contains("administrador", result.Message, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            // Se deja la maquina como estaba.
+            await commands.UninstallAsync(CancellationToken.None);
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// ¿La sesion actual tiene permisos de administrador?
+    /// </summary>
+    private static bool IsAdministrator()
+    {
         if (!OperatingSystem.IsWindows())
         {
-            Assert.False(result.Success);
-            Assert.Contains("Windows", result.Message, StringComparison.Ordinal);
-            return;
+            return false;
         }
 
-        var isAdministrator = new System.Security.Principal.WindowsPrincipal(
-            System.Security.Principal.WindowsIdentity.GetCurrent())
-            .IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+        using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+        var principal = new System.Security.Principal.WindowsPrincipal(identity);
 
-        if (isAdministrator)
-        {
-            // Con permisos: el comando se intenta de verdad. No se registra
-            // un servicio en la maquina de pruebas.
-            Assert.NotNull(result.Message);
-            return;
-        }
-
-        Assert.False(result.Success);
-        Assert.Contains("administrador", result.Message, StringComparison.OrdinalIgnoreCase);
+        return principal.IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
     }
 
     [Fact(DisplayName = "en un sistema que no es Windows, instalar el servicio lo dice")]

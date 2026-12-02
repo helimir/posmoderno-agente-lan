@@ -26,6 +26,22 @@ public sealed class WindowsServiceCommands
     /// <summary>El nombre que se ve en el administrador de servicios.</summary>
     public const string DisplayName = "POS Moderno - Agente LAN";
 
+    private readonly string _serviceName;
+
+    /// <summary>
+    /// Crea los comandos del servicio de Windows.
+    /// </summary>
+    /// <param name="serviceName">
+    /// El nombre del servicio. Por defecto, el del README; las pruebas usan
+    /// uno de usar y tirar, para no tocar el servicio de la caja.
+    /// </param>
+    public WindowsServiceCommands(string serviceName = ServiceName)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(serviceName);
+
+        _serviceName = serviceName;
+    }
+
     /// <summary>
     /// Los argumentos con los que se registra el servicio.
     ///
@@ -83,7 +99,7 @@ public sealed class WindowsServiceCommands
 
         var created = await RunAsync(
             "sc.exe",
-            BuildCreateArguments(ServiceName, executablePath, DisplayName),
+            BuildCreateArguments(_serviceName, executablePath, DisplayName),
             cancellationToken).ConfigureAwait(false);
 
         if (created.ExitCode != 0)
@@ -93,21 +109,21 @@ public sealed class WindowsServiceCommands
 
         await RunAsync(
             "sc.exe",
-            $"description {ServiceName} \"Agente LAN de impresion del POS Moderno\"",
+            $"description {_serviceName} \"Agente LAN de impresion del POS Moderno\"",
             cancellationToken).ConfigureAwait(false);
 
         // Si el agente se cae, Windows lo vuelve a levantar: una caja muda es
         // una caja que no vende.
         await RunAsync(
             "sc.exe",
-            $"failure {ServiceName} reset= 86400 actions= restart/5000/restart/10000/restart/30000",
+            $"failure {_serviceName} reset= 86400 actions= restart/5000/restart/10000/restart/30000",
             cancellationToken).ConfigureAwait(false);
 
-        await RunAsync("sc.exe", $"failureflag {ServiceName} 1", cancellationToken).ConfigureAwait(false);
+        await RunAsync("sc.exe", $"failureflag {_serviceName} 1", cancellationToken).ConfigureAwait(false);
 
         return new ServiceCommandResult(
             true,
-            $"El servicio '{ServiceName}' esta instalado y arranca solo.",
+            $"El servicio '{_serviceName}' esta instalado y arranca solo.",
             0);
     }
 
@@ -121,10 +137,10 @@ public sealed class WindowsServiceCommands
             return NotWindows("El servicio de Windows solo se puede quitar en Windows.");
         }
 
-        var deleted = await RunAsync("sc.exe", $"delete {ServiceName}", cancellationToken).ConfigureAwait(false);
+        var deleted = await RunAsync("sc.exe", $"delete {_serviceName}", cancellationToken).ConfigureAwait(false);
 
         return deleted.ExitCode == 0
-            ? new ServiceCommandResult(true, $"El servicio '{ServiceName}' se ha quitado.", 0)
+            ? new ServiceCommandResult(true, $"El servicio '{_serviceName}' se ha quitado.", 0)
             : new ServiceCommandResult(false, $"No se pudo quitar el servicio: {deleted.Output}", deleted.ExitCode);
     }
 
@@ -140,7 +156,7 @@ public sealed class WindowsServiceCommands
             return Task.FromResult(NotWindows("El servicio de Windows solo se puede arrancar en Windows."));
         }
 
-        return Task.FromResult(StartWindows());
+        return Task.FromResult(StartWindows(_serviceName));
     }
 
     /// <summary>
@@ -155,7 +171,7 @@ public sealed class WindowsServiceCommands
             return Task.FromResult(NotWindows("El servicio de Windows solo se puede parar en Windows."));
         }
 
-        return Task.FromResult(StopWindows());
+        return Task.FromResult(StopWindows(_serviceName));
     }
 
     /// <summary>
@@ -170,25 +186,25 @@ public sealed class WindowsServiceCommands
             return Task.FromResult(NotWindows("El servicio de Windows solo existe en Windows."));
         }
 
-        return Task.FromResult(StatusWindows());
+        return Task.FromResult(StatusWindows(_serviceName));
     }
 
     /// <summary>
     /// Arranca el servicio (Windows).
     /// </summary>
     [SupportedOSPlatform("windows")]
-    private static ServiceCommandResult StartWindows()
+    private static ServiceCommandResult StartWindows(string serviceName)
     {
         try
         {
-            using var controller = new ServiceController(ServiceName);
+            using var controller = new ServiceController(serviceName);
 
             if (controller.Status != ServiceControllerStatus.Running)
             {
                 controller.Start();
             }
 
-            return new ServiceCommandResult(true, $"El servicio '{ServiceName}' esta arrancado.", 0);
+            return new ServiceCommandResult(true, $"El servicio '{serviceName}' esta arrancado.", 0);
         }
         catch (Exception exception) when (exception is InvalidOperationException or SystemException)
         {
@@ -200,18 +216,18 @@ public sealed class WindowsServiceCommands
     /// Para el servicio (Windows).
     /// </summary>
     [SupportedOSPlatform("windows")]
-    private static ServiceCommandResult StopWindows()
+    private static ServiceCommandResult StopWindows(string serviceName)
     {
         try
         {
-            using var controller = new ServiceController(ServiceName);
+            using var controller = new ServiceController(serviceName);
 
             if (controller.Status == ServiceControllerStatus.Running)
             {
                 controller.Stop();
             }
 
-            return new ServiceCommandResult(true, $"El servicio '{ServiceName}' esta parado.", 0);
+            return new ServiceCommandResult(true, $"El servicio '{serviceName}' esta parado.", 0);
         }
         catch (Exception exception) when (exception is InvalidOperationException or SystemException)
         {
@@ -223,17 +239,17 @@ public sealed class WindowsServiceCommands
     /// El estado del servicio (Windows).
     /// </summary>
     [SupportedOSPlatform("windows")]
-    private static ServiceCommandResult StatusWindows()
+    private static ServiceCommandResult StatusWindows(string serviceName)
     {
         try
         {
-            using var controller = new ServiceController(ServiceName);
+            using var controller = new ServiceController(serviceName);
 
             var status = controller.Status;
 
             return new ServiceCommandResult(
                 true,
-                $"El servicio '{ServiceName}' esta {Describe(status)}.",
+                $"El servicio '{serviceName}' esta {Describe(status)}.",
                 0);
         }
         catch (Exception exception) when (exception is InvalidOperationException or SystemException)
